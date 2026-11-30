@@ -33,7 +33,8 @@ public static void stop(final Context context) {
 
 - The fixture belongs to the scope of the group that created it, so every descendant resolves it and parallel siblings
   never share one.
-- Nothing runs at definition, build, or compile time; the hook runs when the occurrence is admitted.
+- Task hooks run only after plan compilation, when the occurrence is admitted. Bound values are rendered when the
+  definition is built; discovery providers run before compilation to obtain definitions.
 - An `after` slot uses `find`, so a partially completed `before` cannot mask the original failure.
 - A `before` hook that throws must clean up objects it acquired but never stored, because Paramixel can only release
   what a later `after` hook can `find`.

@@ -48,7 +48,8 @@ try (Runner runner = Runner.builder().build()) {
 ## Guarantees that shape the API
 
 1. Definitions are immutable and lazy.
-2. Configuration and plan validation happen before any user callback.
+2. Runner flags are validated before discovery providers are invoked. Plan validation completes before task callbacks
+   run; discovery providers run first to obtain the definitions.
 3. Pools are logical budgets, not thread pools.
 4. Waiting never occupies a worker thread.
 5. Timeouts are cooperative; non-quiescent work is reported honestly.

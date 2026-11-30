@@ -18,6 +18,7 @@ package org.paramixel.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -28,6 +29,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Scheduler admission, named pools, permit lifetime, and progress guarantees.
@@ -40,6 +43,75 @@ class ParallelSchedulingTest {
                 .pool(pool, capacity)
                 .build()
                 .run(definition);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void phaseSubtreesDoNotHoldTheOwnersChildPool(final boolean before) {
+        final var calls = new AtomicInteger();
+        final var shared = Pool.named("shared");
+        final var rootPool = Pool.named("roots");
+        final var phase = Sequential.builder("phase").isolated("resource").step("prepare", calls::incrementAndGet);
+        final var owner = Parallel.builder("phase-owner", shared);
+        if (before) {
+            owner.before(phase);
+        } else {
+            owner.after(phase);
+        }
+        final var definition = Parallel.builder("root", rootPool)
+                .timeout(Duration.ofSeconds(2))
+                .step(Parallel.builder("lock-holder", shared)
+                        .isolated("resource")
+                        .before(() -> {})
+                        .step("work", calls::incrementAndGet))
+                .step(owner)
+                .build();
+        // The first branch owns the lock before callbacks dispatch. Its ordinary child needs the shared pool.
+        // The second branch's phase waits for that lock and must not reserve a permit from its owner's child pool.
+        final var result = Runner.builder()
+                .listener(Listener.NOOP)
+                .pool(rootPool, 2)
+                .pool(shared, 1)
+                .build()
+                .run(definition);
+
+        assertThat(result.status().isPassed()).isTrue();
+        assertThat(result.isQuiescent()).isTrue();
+        assertThat(result.timedOutCount()).isZero();
+        assertThat(calls).hasValue(2);
+    }
+
+    @Test
+    void phaseSubtreesDoNotIntroduceChildPoolAcquisitionCycles() {
+        final var calls = new AtomicInteger();
+        final var shared = Pool.named("shared");
+        final var rootPool = Pool.named("roots");
+        final var phase = Sequential.builder("phase")
+                .isolated("resource")
+                .step("prepare", calls::incrementAndGet)
+                .build();
+        final var definition = Parallel.builder("root", rootPool)
+                .timeout(Duration.ofSeconds(2))
+                .step(Parallel.builder("lock-holder", shared)
+                        .isolated("resource")
+                        .before(() -> {})
+                        .step("work", calls::incrementAndGet))
+                .step(Parallel.builder("phase-owner", shared)
+                        .before(phase)
+                        .step("ordinary-child", calls::incrementAndGet)
+                        .after(phase))
+                .build();
+
+        final var result = Runner.builder()
+                .listener(Listener.NOOP)
+                .pool(rootPool, 2)
+                .pool(shared, 1)
+                .build()
+                .run(definition);
+
+        assertThat(result.status().isPassed()).isTrue();
+        assertThat(result.isQuiescent()).isTrue();
+        assertThat(calls).hasValue(4);
     }
 
     @Test

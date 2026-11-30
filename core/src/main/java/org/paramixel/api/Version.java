@@ -60,7 +60,7 @@ public final class Version {
      *
      * <p>This method reads the {@code paramixel.core.version} property from the {@code core-version.properties} resource
      * obtained via the supplied provider. Returns {@link #UNKNOWN} when the resource is absent,
-     * unreadable, or missing the {@code paramixel.core.version} property.
+     * unreadable, malformed, or missing the {@code paramixel.core.version} property.
      *
      * @param resourceProvider the function that supplies an {@link java.io.InputStream} for a resource name
      * @return the version string, or {@link #UNKNOWN} on any loading failure
@@ -74,7 +74,7 @@ public final class Version {
         var properties = new Properties();
         try (inputStream) {
             properties.load(inputStream);
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException e) {
             return UNKNOWN;
         }
         final var version = properties.getProperty(VERSION_PROPERTY);

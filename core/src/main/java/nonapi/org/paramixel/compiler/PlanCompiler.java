@@ -470,6 +470,10 @@ public final class PlanCompiler {
         // the inherited list already ends with); only its children take permits of its own pool afterwards.
         final var resources = new ArrayList<>(inherited);
         occurrence.task().exclusiveLock().ifPresent(lock -> resources.add("lock:" + lock));
+        // Phase slots run outside the owner's child group and never hold a permit from the owner's pool.
+        for (CompiledOccurrence phase : occurrence.phaseOccurrences()) {
+            collectAcquisitionEdges(phase, resources, edges, examples);
+        }
         if (occurrence.poolName() != null && !occurrence.children().isEmpty()) {
             resources.add("pool:" + occurrence.poolName());
         }
@@ -478,9 +482,6 @@ public final class PlanCompiler {
             final var to = resources.get(i);
             edges.computeIfAbsent(from, key -> new LinkedHashSet<>()).add(to);
             examples.putIfAbsent(from, occurrence.path());
-        }
-        for (CompiledOccurrence phase : occurrence.phaseOccurrences()) {
-            collectAcquisitionEdges(phase, resources, edges, examples);
         }
         for (CompiledOccurrence child : occurrence.children()) {
             collectAcquisitionEdges(child, resources, edges, examples);

@@ -443,7 +443,10 @@ public final class ExecutionEngine {
     }
 
     private void handle(final Object event) {
-        if (event instanceof CancelRun cancel) {
+        if (event instanceof TimerFired timer) {
+            finishTimer(timer.pending());
+            handle(timer.event());
+        } else if (event instanceof CancelRun cancel) {
             onRunCanceled(cancel.reason);
         } else if (event == ListenerProgress.INSTANCE) {
             listenerWakePending.set(false);
@@ -526,11 +529,12 @@ public final class ExecutionEngine {
             markTerminal(state, Status.skipped("failFast: a root task already failed"), "failFast");
             return;
         }
-        if (publisher.isBackpressured()) {
+        if (publisher.isBackpressured() && !isFinalizationWork(state)) {
             deferredAdmissions.add(state);
             return;
         }
         if (state.parent != null
+                && state.compiled.slot() == CompiledOccurrence.PhaseSlot.CHILD
                 && state.parent.compiled.mode() == ExecutionMode.PARALLEL
                 && !state.admission.permitHeld) {
             final var pool = state.parent.compiled.poolName();
@@ -799,11 +803,15 @@ public final class ExecutionEngine {
             return;
         }
         if (child.compiled.slot() == CompiledOccurrence.PhaseSlot.BEFORE) {
-            onBeforePhaseCompleted(parent, child);
+            if (parent.stage == OccurrenceState.Stage.BEFORE) {
+                onBeforePhaseCompleted(parent, child);
+            }
             return;
         }
         if (child.compiled.slot() == CompiledOccurrence.PhaseSlot.AFTER) {
-            onAfterPhaseCompleted(parent, child);
+            if (parent.stage == OccurrenceState.Stage.AFTER) {
+                onAfterPhaseCompleted(parent, child);
+            }
             return;
         }
         if (parent.stage != OccurrenceState.Stage.CHILDREN) {
@@ -1064,18 +1072,10 @@ public final class ExecutionEngine {
         cancelTimer(state.timeoutTimer);
         state.timeoutTimer = null;
         final var generation = ++state.graceGeneration;
-        // onRetryReady always decrements, so an immediately posted event is counted exactly like a scheduled one.
-        pendingTimers.incrementAndGet();
-        if (delayNanos <= 0) {
-            events.add(new RetryReady(state, generation));
-            return;
-        }
-        state.retryTimer =
-                timers.schedule(() -> events.add(new RetryReady(state, generation)), delayNanos, TimeUnit.NANOSECONDS);
+        state.retryTimer = scheduleTimer(new RetryReady(state, generation), delayNanos);
     }
 
     private void onRetryReady(final RetryReady ready) {
-        pendingTimers.decrementAndGet();
         final var state = ready.state;
         state.retryTimer = null;
         startRetry(state);
@@ -1089,7 +1089,7 @@ public final class ExecutionEngine {
             terminalize(state, finalStatus(state));
             return;
         }
-        if (publisher.isBackpressured()) {
+        if (publisher.isBackpressured() && !isFinalizationWork(state)) {
             deferredAdmissions.add(state);
             return;
         }
@@ -1245,15 +1245,10 @@ public final class ExecutionEngine {
         final var generation = ++state.graceGeneration;
         // A previous attempt's timer is already invalidated by the generation bump; cancel it so it stops counting.
         cancelTimer(state.timeoutTimer);
-        pendingTimers.incrementAndGet();
-        state.timeoutTimer = timers.schedule(
-                () -> events.add(new TimeoutFired(state, generation, timeout)),
-                nanosSafely(timeout),
-                TimeUnit.NANOSECONDS);
+        state.timeoutTimer = scheduleTimer(new TimeoutFired(state, generation, timeout), nanosSafely(timeout));
     }
 
     private void onTimeout(final TimeoutFired timeout) {
-        pendingTimers.decrementAndGet();
         final var state = timeout.state;
         if (state.isTerminal() || finished || state.graceGeneration != timeout.generation) {
             return;
@@ -1290,11 +1285,7 @@ public final class ExecutionEngine {
         final var generation = ++state.graceGeneration;
         final var awaited = startedWithin(state);
         cancelTimer(state.graceTimer);
-        pendingTimers.incrementAndGet();
-        state.graceTimer = timers.schedule(
-                () -> events.add(new GraceExpired(state, generation, awaited)),
-                nanosSafely(grace),
-                TimeUnit.NANOSECONDS);
+        state.graceTimer = scheduleTimer(new GraceExpired(state, generation, awaited), nanosSafely(grace));
     }
 
     private List<Job> startedWithin(final OccurrenceState scope) {
@@ -1327,15 +1318,35 @@ public final class ExecutionEngine {
         state.retryTimer = null;
     }
 
-    private void cancelTimer(final ScheduledFuture<?> timer) {
-        // A successful cancel guarantees the timer never posts its event, so its handler never decrements the count.
-        if (timer != null && timer.cancel(false)) {
+    private PendingTimer scheduleTimer(final Object event, final long delayNanos) {
+        final var pending = new AtomicBoolean(true);
+        pendingTimers.incrementAndGet();
+        final var fired = new TimerFired(event, pending);
+        if (delayNanos <= 0) {
+            events.add(fired);
+            return new PendingTimer(null, pending);
+        }
+        return new PendingTimer(timers.schedule(() -> events.add(fired), delayNanos, TimeUnit.NANOSECONDS), pending);
+    }
+
+    private void finishTimer(final AtomicBoolean pending) {
+        if (pending.compareAndSet(true, false)) {
             pendingTimers.decrementAndGet();
         }
     }
 
+    private void cancelTimer(final PendingTimer timer) {
+        if (timer != null) {
+            if (timer.future() != null) {
+                timer.future().cancel(false);
+            }
+            // cancel(false) can succeed while the callback is running, even after it queued its event. Cancellation
+            // and event consumption share one claim so either path accounts for the timer exactly once.
+            finishTimer(timer.pending());
+        }
+    }
+
     private void onGraceExpired(final GraceExpired expired) {
-        pendingTimers.decrementAndGet();
         final var state = expired.state;
         if (finished || state.isTerminal() || state.graceGeneration != expired.generation) {
             return;
@@ -1437,6 +1448,18 @@ public final class ExecutionEngine {
         final var attempt = state.attempt;
         var childrenFinalizing = false;
         if (attempt != null) {
+            // A condition can stop the occurrence before its setup subtree is admitted. That subtree still needs a
+            // terminal outcome; its completion event must not restart the owner's already-advancing finalization.
+            if (attempt.beforeChild != null
+                    && attempt.beforeChild.stage == OccurrenceState.Stage.NEW
+                    && state.stage != OccurrenceState.Stage.BEFORE) {
+                final var reason =
+                        state.isCanceled() ? reasonOr(state, "canceled") : "parent normal work did not complete";
+                markTerminal(
+                        attempt.beforeChild,
+                        state.isCanceled() ? Status.canceled(reason) : Status.skipped(reason),
+                        reason);
+            }
             for (OccurrenceState child : attempt.children) {
                 if (child.isTerminal()) {
                     continue;
@@ -1623,7 +1646,9 @@ public final class ExecutionEngine {
         state.outstandingJobs++;
         final var job = new Job(state, kind, index, work, jobSequence++, state.compiled.preOrderIndex());
         inFlight.add(job);
-        (kind.isNormalWork() ? ready : cleanupReady).add(job);
+        // Every callback inside an after subtree is finalization, including its conditions, setup and body.
+        // It uses the cleanup reserve under reporting pressure and must not be withdrawn on cancellation.
+        (kind.isNormalWork() && !isFinalizationWork(state) ? ready : cleanupReady).add(job);
     }
 
     private Status classify(final Throwable throwable, final OccurrenceState state) {
@@ -1765,6 +1790,10 @@ public final class ExecutionEngine {
     private record ChildCompleted(OccurrenceState child) {}
 
     private record ResourceAvailable(OccurrenceState state) {}
+
+    record PendingTimer(ScheduledFuture<?> future, AtomicBoolean pending) {}
+
+    private record TimerFired(Object event, AtomicBoolean pending) {}
 
     private record TimeoutFired(OccurrenceState state, int generation, Duration timeout) {}
 

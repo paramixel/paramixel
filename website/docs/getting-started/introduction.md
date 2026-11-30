@@ -19,9 +19,10 @@ validates the tree; the scheduler executes it with bounded concurrency; the run 
 
 ## Why definitions are separate from execution
 
-A definition can be validated without side effects, reused across runs, and compiled into distinct occurrences with
-their own identity and context scope. A validation error therefore guarantees that no factory, lifecycle callback, or
-test body ran.
+A definition can be reused across runs and compiled into distinct occurrences with their own identity and context
+scope. Plan validation finishes before lifecycle callbacks, task bodies, or runtime predicates run. Discovery invokes
+factory and run-hook providers first to obtain the definitions, so a plan validation error does not mean those providers
+were never called.
 
 ## What a run reports
 

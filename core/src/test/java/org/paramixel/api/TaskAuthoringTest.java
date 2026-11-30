@@ -309,6 +309,41 @@ class TaskAuthoringTest {
         assertThat(fromBuilder.status().isPassed()).isTrue();
     }
 
+    @Test
+    void falseConditionTerminalizesBeforeSubtree() {
+        final var result = run(Sequential.builder("root")
+                .onlyIf(context -> false)
+                .before(Sequential.builder("setup").step("prepare", () -> Events.RECORDED.add("before")))
+                .step("work", () -> Events.RECORDED.add("body"))
+                .after(() -> Events.RECORDED.add("after")));
+
+        assertThat(result.status().isSkipped()).isTrue();
+        assertThat(Events.RECORDED).containsExactly("after");
+        assertThat(result.root().orElseThrow().children())
+                .allSatisfy(child -> assertThat(child.status().isSkipped()).isTrue());
+        assertThat(result.skippedCount()).isEqualTo(result.occurrenceCount());
+    }
+
+    @Test
+    void throwingConditionTerminalizesBeforeSubtree() {
+        final var result = run(Sequential.builder("root")
+                .onlyIf(context -> {
+                    throw new IllegalStateException("condition failed");
+                })
+                .before(Sequential.builder("setup").step("prepare", () -> Events.RECORDED.add("before")))
+                .step("work", () -> Events.RECORDED.add("body"))
+                .after(Sequential.builder("cleanup").step("release", () -> Events.RECORDED.add("after"))));
+
+        assertThat(result.status().isFailed()).isTrue();
+        assertThat(Events.RECORDED).containsExactly("after");
+        final var children = result.root().orElseThrow().children();
+        assertThat(children.get(0).status().isSkipped()).isTrue();
+        assertThat(children.get(1).status().isSkipped()).isTrue();
+        assertThat(children.get(2).status().isPassed()).isTrue();
+        assertThat(result.passedCount() + result.failedCount() + result.skippedCount())
+                .isEqualTo(result.occurrenceCount());
+    }
+
     /**
      * Records hook invocations; each test starts from an empty list.
      */

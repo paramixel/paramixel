@@ -20,7 +20,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import nonapi.org.paramixel.compiler.CompiledOccurrence;
 import org.paramixel.api.ExecutionMode;
@@ -86,17 +85,17 @@ final class OccurrenceState {
     /**
      * The pending timeout timer of the current attempt, or {@code null}.
      */
-    ScheduledFuture<?> timeoutTimer;
+    ExecutionEngine.PendingTimer timeoutTimer;
 
     /**
      * The pending grace timer, or {@code null}.
      */
-    ScheduledFuture<?> graceTimer;
+    ExecutionEngine.PendingTimer graceTimer;
 
     /**
      * The pending retry or repeat delay timer, or {@code null}.
      */
-    ScheduledFuture<?> retryTimer;
+    ExecutionEngine.PendingTimer retryTimer;
 
     /**
      * Guards {@link #activeThread} so an interrupt is delivered only while a callback of this occurrence is bound to

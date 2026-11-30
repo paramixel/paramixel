@@ -22,11 +22,13 @@ never lets a parent finish while its children or finalizers are live.
 
 ## Building and compiling are free
 
-Authoring, building, and compiling never invoke a factory, lifecycle callback, body, or runtime predicate. Consequences:
+Building and compiling do not execute lifecycle callbacks, task bodies, or runtime predicates. Discovery invokes
+factory and run-hook providers to obtain definitions before plan compilation. Bound values are rendered into report
+parameters when a definition is built.
 
-- A definition can be validated without side effects.
+- A definition can be validated without executing task callbacks.
 - A definition can be reused across runs and runner instances.
-- A validation failure means no user code ran at all.
+- A plan validation failure means task callbacks did not run; discovery providers may already have been called.
 
 ## Execution
 

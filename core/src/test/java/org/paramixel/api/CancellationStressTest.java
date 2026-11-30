@@ -25,10 +25,17 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
+import nonapi.org.paramixel.compiler.PlanCompiler;
+import nonapi.org.paramixel.execution.EventPublisher;
+import nonapi.org.paramixel.execution.ExecutionEngine;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.paramixel.api.support.Backoff;
 import org.paramixel.api.support.RetryPolicy;
 
@@ -219,6 +226,72 @@ class CancellationStressTest {
             } finally {
                 release.countDown();
             }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void queuedAfterSubtreeRunsUnderBackpressure(final boolean cancel) throws Exception {
+        final var cleanupCalls = new AtomicInteger();
+        final var pressure = new AtomicBoolean();
+        final var engineReference = new AtomicReference<ExecutionEngine>();
+        final var wakeup = new AtomicReference<Runnable>();
+        final var configuration = Configuration.of(Map.of(Configuration.WORKERS, "1"));
+        final var definition = Sequential.builder("root")
+                .step("work", () -> {})
+                .after(Sequential.builder("cleanup")
+                        .before(cleanupCalls::incrementAndGet)
+                        .step("release", cleanupCalls::incrementAndGet))
+                .build();
+        final var publisher = new EventPublisher() {
+            @Override
+            public void beginExecution(final long reserve, final Runnable wake) {
+                wakeup.set(wake);
+            }
+
+            @Override
+            public void publish(final TaskEvent event) {
+                if (event.name().equals("cleanup") && event.phase() == TaskPhase.ADMITTED) {
+                    // Saturate reporting after cleanup is admitted, before its body reaches a worker.
+                    pressure.set(true);
+                    if (cancel) {
+                        engineReference.get().requestCancellation("test cancellation");
+                    }
+                }
+            }
+
+            @Override
+            public boolean isBackpressured() {
+                return pressure.get();
+            }
+
+            @Override
+            public void warning(final String message) {
+                // Keep pressure active: cancellation and finalization must use the execution reserve.
+            }
+        };
+        final var engine = new ExecutionEngine(
+                "cleanup-backpressure",
+                new PlanCompiler(configuration, Map.of()).compile(definition),
+                configuration,
+                publisher);
+        engineReference.set(engine);
+        final var run = new FutureTask<>(engine::run);
+        final var thread = new Thread(run);
+        thread.setDaemon(true);
+        thread.start();
+        try {
+            final var result = run.get(5, TimeUnit.SECONDS);
+            assertThat(result.isQuiescent()).isTrue();
+            assertThat(result.status().kind()).isEqualTo(cancel ? Status.Kind.CANCELED : Status.Kind.PASSED);
+            assertThat(cleanupCalls).hasValue(2);
+        } finally {
+            pressure.set(false);
+            if (wakeup.get() != null) {
+                wakeup.get().run();
+            }
+            engine.requestCancellation("test finished");
+            thread.join(5_000);
         }
     }
 

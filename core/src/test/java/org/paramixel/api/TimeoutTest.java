@@ -23,8 +23,10 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import nonapi.org.paramixel.compiler.PlanCompiler;
 import nonapi.org.paramixel.execution.EventPublisher;
 import nonapi.org.paramixel.execution.ExecutionEngine;
@@ -353,6 +355,103 @@ class TimeoutTest {
         final Field field = ExecutionEngine.class.getDeclaredField("pendingTimers");
         field.setAccessible(true);
         assertThat(((AtomicInteger) field.get(engine)).get()).isZero();
+    }
+
+    @Test
+    void cancelingATimerWhoseEventIsAlreadyQueuedKeepsAccountingBalanced() throws Exception {
+        final var releaseTimer = new CountDownLatch(1);
+        final var callbackStarted = new CountDownLatch(1);
+        final var definition = Sequential.builder("root")
+                .timeout(Duration.ofMillis(100))
+                .step("wait", () -> {
+                    callbackStarted.countDown();
+                    new CountDownLatch(1).await();
+                })
+                .build();
+        final var configuration = Configuration.of(Map.of(Configuration.WORKERS, "1"));
+        final var publisher = new EventPublisher() {
+            @Override
+            public void publish(final TaskEvent event) {
+                // Ignore events; the queue below controls the timer's completion interleaving.
+            }
+
+            @Override
+            public void warning(final String message) {}
+        };
+        final var engine = new ExecutionEngine(
+                "queued-timer",
+                new PlanCompiler(configuration, Map.of()).compile(definition),
+                configuration,
+                publisher);
+        final var queue = new LinkedBlockingQueue<Object>() {
+            @Override
+            public boolean add(final Object event) {
+                final var added = super.add(event);
+                if (Thread.currentThread().getName().startsWith("paramixel-timer-")) {
+                    // Leave the scheduled future running after it publishes its event. cancel(false) may succeed
+                    // in this window even though the engine can already consume the event.
+                    try {
+                        releaseTimer.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return added;
+            }
+        };
+        final var eventsField = ExecutionEngine.class.getDeclaredField("events");
+        eventsField.setAccessible(true);
+        eventsField.set(engine, queue);
+        try {
+            final var result = engine.run();
+            assertThat(callbackStarted.getCount()).isZero();
+            assertThat(result.isQuiescent()).isTrue();
+            assertThat(result.status().isFailed()).isTrue();
+            final var timersField = ExecutionEngine.class.getDeclaredField("pendingTimers");
+            timersField.setAccessible(true);
+            assertThat((AtomicInteger) timersField.get(engine)).hasValue(0);
+        } finally {
+            releaseTimer.countDown();
+        }
+    }
+
+    @Test
+    void cancelingBeforeAnImmediateRetryConsumesItsTimerAccounting() throws Exception {
+        final var definition = Sequential.builder("root")
+                .retry(RetryPolicy.attempts(2))
+                .step("fail", () -> {
+                    throw new IllegalStateException("retry me");
+                })
+                .after(() -> {})
+                .build();
+        final var reference = new AtomicReference<ExecutionEngine>();
+        final var configuration = Configuration.of(Map.of());
+        final var publisher = new EventPublisher() {
+            @Override
+            public void publish(final TaskEvent event) {
+                if (event.name().equals("root") && event.phase() == TaskPhase.AFTER) {
+                    // The request is queued just before the engine queues the zero-delay retry event.
+                    reference.get().requestCancellation("stop before retry");
+                }
+            }
+
+            @Override
+            public void warning(final String message) {}
+        };
+        final var engine = new ExecutionEngine(
+                "immediate-retry-cancel",
+                new PlanCompiler(configuration, Map.of()).compile(definition),
+                configuration,
+                publisher);
+        reference.set(engine);
+
+        final var result = engine.run();
+
+        assertThat(result.isQuiescent()).isTrue();
+        assertThat(result.attemptCount()).isEqualTo(1);
+        final var field = ExecutionEngine.class.getDeclaredField("pendingTimers");
+        field.setAccessible(true);
+        assertThat((AtomicInteger) field.get(engine)).hasValue(0);
     }
 
     @Test

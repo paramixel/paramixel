@@ -27,6 +27,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import nonapi.org.paramixel.discovery.FactoryScanner;
 import org.junit.jupiter.api.BeforeEach;
@@ -813,6 +814,37 @@ class DiscoveryTest {
                     .isInstanceOf(CompilationException.class);
             assertThat(runner.run(Sequential.builder("valid")).status().isPassed())
                     .isTrue();
+        }
+    }
+
+    @Test
+    void discoveryInvokesTheProviderBeforePlanValidationButRunsNoTaskCallbacks() {
+        ProviderBeforeValidation.FACTORY_CALLS.set(0);
+        ProviderBeforeValidation.TASK_CALLS.set(0);
+        final var selector =
+                Selector.builder().classOf(ProviderBeforeValidation.class).build();
+        try (var runner = Runner.builder()
+                .listener(Listener.NOOP)
+                .configuration(Configuration.of(Map.of()))
+                .build()) {
+            assertThatThrownBy(() -> runner.run(selector))
+                    .isInstanceOf(CompilationException.class)
+                    .hasMessageContaining("POOL_UNDEFINED");
+        }
+        assertThat(ProviderBeforeValidation.FACTORY_CALLS).hasValue(1);
+        assertThat(ProviderBeforeValidation.TASK_CALLS).hasValue(0);
+    }
+
+    static final class ProviderBeforeValidation {
+        private static final AtomicInteger FACTORY_CALLS = new AtomicInteger();
+        private static final AtomicInteger TASK_CALLS = new AtomicInteger();
+
+        @Paramixel.TaskFactory
+        public static Task factory() {
+            FACTORY_CALLS.incrementAndGet();
+            return Parallel.builder("invalid-plan", Pool.named("reviewUndefinedPool"))
+                    .step("work", TASK_CALLS::incrementAndGet)
+                    .build();
         }
     }
 
