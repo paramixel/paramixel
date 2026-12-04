@@ -79,7 +79,10 @@ public final class ResourceLoader {
     private static InputStream getResourceAsStreamWithoutContext(final String name) {
         final var definingClassLoader = ResourceLoader.class.getClassLoader();
         if (definingClassLoader != null) {
-            return definingClassLoader.getResourceAsStream(name);
+            final var stream = definingClassLoader.getResourceAsStream(name);
+            if (stream != null) {
+                return stream;
+            }
         }
         return ClassLoader.getSystemResourceAsStream(name);
     }
