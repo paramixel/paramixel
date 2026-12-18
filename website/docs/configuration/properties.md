@@ -1,58 +1,70 @@
 ---
-title: Configuration Properties
-description: Paramixel properties, defaults, and precedence.
+title: Properties
+description: paramixel.properties keys, defaults, and precedence.
 ---
 
-# Configuration Properties
+# Properties
 
-Paramixel configuration is properties-based. The classpath resource name is `paramixel.properties`.
+Configuration is layered. A JVM system property overrides the same key in the classpath `paramixel.properties`, and a
+built-in default applies only when neither sets the key. A runner may add a final layer for pool capacities via
+`Runner.Builder.pool(Pool, int)`, which overrides both; see [System Properties](../configuration/system-properties) for
+the full precedence.
 
-## Precedence
+| Key | Purpose | Default |
+| --- | --- | --- |
+| `paramixel.parallelism` | Admission budget for discovered root tasks; default capacity of the `discovery` pool; a positive integer | processors |
+| `paramixel.parallelism.<name>` | Capacity of the named pool `<name>` | none (required) |
+| `paramixel.workers` | Maximum execution worker threads | processors |
+| `paramixel.shutdown.graceMillis` | Bounded wait for a canceled callback to quiesce | `10000` |
+| `paramixel.listener.queue.capacity` | Queued listener events at which normal work pauses; in-flight and cleanup events have a bounded reserve | `8192` |
+| `paramixel.listener.drainTimeoutMillis` | Maximum interval without listener progress under backpressure or during final delivery | `30000` |
+| `paramixel.ansi` | Console color: `true`, `false`, `auto` | `auto` |
+| `paramixel.failureOnSkip` | Map a skipped run to a failing exit code | `true` |
+| `paramixel.failureOnAbort` | Map an aborted run to a failing exit code | `true` |
+| `paramixel.failIfNoTests` | Fail when discovery finds nothing | `true` |
+| `paramixel.failFast` | In a discovery run, stop admitting further factories after one fails (skips and aborts do not count) | `false` |
+| `paramixel.report.file` | Report file; format follows the extension | none |
+| `paramixel.match.package.regex` | Discovery package filter | none |
+| `paramixel.match.class.regex` | Discovery class filter | none |
+| `paramixel.match.tag.regex` | Discovery tag filter | none |
+| `paramixel.listener.exclude` | Comma-separated console sections to suppress; see [Reporting](../integrations/reporting) | none |
 
-For `Configuration.defaultConfiguration()`, values are layered in this order:
+The Maven plugin also reads `paramixel.skipTests` and `paramixel.strictThreadLifecycle` (see
+[Maven Plugin](../integrations/maven-plugin)); these keys do not produce unknown-key warnings.
 
-1. `paramixel.properties` from the classpath
-2. JVM system properties
-3. built-in defaults for unset framework keys
+## Pool expressions
 
-Later layers override earlier layers.
+A pool capacity (`paramixel.parallelism.<name>`, including `paramixel.parallelism.discovery`) is a positive integer, or
+`@cores`, `@cores*N`, `@cores/N`, resolved once against `Runtime.availableProcessors()` and never below one. The root
+`paramixel.parallelism` key and `paramixel.workers` accept only positive integers.
+
+```properties
+paramixel.parallelism.environments=3
+paramixel.parallelism.checks=@cores*2
+```
+
+A pool capacity is a cap, not a reservation: it bounds how many direct children of parallel tasks hold a permit from
+that pool at one time, reserves no share of the runner, and does not guarantee concurrency. `paramixel.workers` bounds
+how many task callbacks run at once, so a capacity above the worker limit adds no concurrency.
+
+## Validation
+
+An unknown `paramixel.*` key is reported as a warning. The effective values of `paramixel.failureOnSkip`,
+`paramixel.failureOnAbort`, `paramixel.failIfNoTests`, and `paramixel.failFast` accept only `true` or `false`,
+ignoring case and surrounding whitespace. An absent flag uses its default. A malformed value raises
+`ConfigurationException` before factory invocation or task execution. `paramixel.workers`,
+`paramixel.shutdown.graceMillis`, `paramixel.listener.queue.capacity`, `paramixel.listener.drainTimeoutMillis`, and (in
+discovery runs, which read it) `paramixel.parallelism` must be positive numbers; a non-numeric or non-positive value
+also raises `ConfigurationException`. Invalid plans, including undefined pools and invalid pool capacities, raise
+`CompilationException` before task callbacks run.
 
 ## Example
 
 ```properties
+paramixel.workers=8
 paramixel.parallelism=4
-paramixel.failureOnAbort=true
-paramixel.report.file=target/paramixel-report.html
-paramixel.listener.exclude=quiet
+paramixel.parallelism.environments=@cores
+paramixel.parallelism.checks=16
+paramixel.failureOnSkip=true
+paramixel.report.file=target/paramixel-report.json
 ```
-
-## Programmatic configuration
-
-```java
-import java.util.Map;
-import org.paramixel.api.Configuration;
-import org.paramixel.api.Runner;
-
-var configuration = Configuration.of(Map.of(
-        "paramixel.parallelism", "4",
-        "paramixel.match.tag.regex", "critical"));
-
-var runner = Runner.builder().configuration(configuration).build();
-```
-
-Use `paramixel.properties` for classpath defaults, JVM `-D` system properties for environment-specific overrides, or programmatic `Configuration` objects when constructing a `Runner`.
-
-See [Configuration API](../api/configuration) for the complete list of supported keys and typed getter methods.
-
-## Caching
-
-`Configuration.defaultConfiguration()` is computed once per classloader and cached
-indefinitely. If you set a JVM system property after the first call — for example,
-`System.setProperty("paramixel.parallelism", "8")` at runtime — subsequent
-`defaultConfiguration()` calls will continue to return the **original** snapshot.
-
-Use `Configuration.systemConfiguration()` to get a snapshot reflecting all current
-system properties, or construct a `Configuration` directly with `Configuration.of(...)`
-for programmatic overrides.
-
-See [Configuration API](../api/configuration#caching) for more details.
