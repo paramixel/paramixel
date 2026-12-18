@@ -10,7 +10,6 @@ Paramixel turns expensive Java integration tests into **immutable task definitio
 runs, executed with bounded concurrency, and reported from a single immutable result.
 
 ```java
-
 public class IntroSuite {
 
     private static final String ENVIRONMENT = "environment";
@@ -43,12 +42,13 @@ inherits it.
 
 ## What you get
 
-- **Typed authoring, untyped execution.** Builders are typed, so a helper method can declare the node type it returns;
-  the runtime `Task` is a single immutable type.
-- **One definition type.** Steps, groups, conditions, repetition, retries, and timeouts are attributes of `Task`, not
-  separate runtime classes.
-- **Validation before execution.** Undefined pools, illegal nesting, acquisition cycles, and missing bindings fail before
-  any fixture is created.
+- **Typed authoring, one definition type.** Builders are typed, so a helper method can declare the node type it
+  returns; every built node is an immutable `Task`, a sealed interface implemented by `Sequential`, `Parallel`, and
+  `Repeat`.
+- **Attributes, not wrapper classes.** Steps, conditions, retries, timeouts, and exclusive locks are attributes of a
+  `Task`, not separate runtime classes.
+- **Validation before execution.** Unknown or ambiguous hook identifiers, undefined pools, nested use of the same pool or
+  lock, and acquisition cycles fail before any task callback runs.
 - **Deterministic scheduling.** Named pools bound concurrency, permits are held for whole subtrees, waiting never occupies
   a worker, and admission is depth-first and deterministic.
 - **Honest reporting.** `FAILED`, `SKIPPED`, `ABORTED`, and `CANCELED` are distinct, non-quiescent timeouts are flagged,

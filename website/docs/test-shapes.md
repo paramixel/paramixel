@@ -82,7 +82,7 @@ Both groups run, but their bodies never overlap.
 
 ## Fail-fast at the root
 
-`paramixel.failFast=true` stops admitting new root tasks after a root task fails (`FAILED`, which includes a timeout).
-A deliberate skip (`throw skip(...)` or a false `onlyIf` condition) and an assumption abort (`throw abort(...)`)
-are not failures and do not trigger it. Already-running work finishes; roots that are not admitted are `SKIPPED` with an
-explicit `failFast` reason.
+In a discovery run, `paramixel.failFast=true` stops admitting new root tasks — the discovered factories — after a root
+task fails (`FAILED`, which includes a timeout). A deliberate skip (`throw skip(...)` or a false `onlyIf` condition) and
+an assumption abort (`throw abort(...)`) are not failures and do not trigger it. Already-running work finishes; roots
+that are not admitted are `SKIPPED` with an explicit `failFast` reason. A direct `Runner.run(Task)` ignores the setting.

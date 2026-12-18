@@ -22,9 +22,11 @@ import nonapi.org.paramixel.support.Arguments;
 /**
  * Signals that factory discovery or factory resolution failed during classpath scanning.
  *
- * <p>Thrown when an annotated factory method is not {@code public static}, declares parameters, returns an
- * incompatible type, conflicts with another factory in the same hierarchy, or cannot be invoked. Discovery validates
- * every factory before any discovered test work executes, so this exception halts the run before user callbacks.
+ * <p>Thrown when an annotated factory or run-hook method is not {@code public static}, declares parameters other than the
+ * single {@link org.paramixel.api.Configuration} a factory may take, returns an incompatible type, conflicts with
+ * another factory in the same hierarchy, returns a definition anchored to a different class, or cannot be invoked.
+ * Discovery validates every factory before any discovered test work executes, so this exception halts the run before
+ * task callbacks run.
  */
 public final class ResolverException extends ParamixelException {
 

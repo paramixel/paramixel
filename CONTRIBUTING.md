@@ -4,7 +4,8 @@ Thank you for your interest in contributing to Paramixel! This document provides
 
 ## Code of Conduct
 
-By participating in this project, you agree to maintain a respectful and inclusive environment for all contributors.
+By participating in this project, you agree to maintain a respectful and inclusive environment for all contributors, as
+described in the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## How to Contribute
 
@@ -156,8 +157,11 @@ All commits must be signed off to satisfy the [Developer Certificate of Origin (
 
 ### Writing Tests
 
-- Place tests in the `examples/` module under `src/main/java/`
-- Use the `@Paramixel.TaskFactory` annotation on static methods that return a `Task` or a `TaskBuilder`
+- Framework unit tests live in `core/src/test/java` and `maven-plugin/src/test/java`. They use JUnit Jupiter for test
+  structure and AssertJ for every assertion and assumption.
+- Paramixel example tests live in the `examples/` module under `src/main/java/` (see
+  [examples/README.md](examples/README.md))
+- Use the `@Paramixel.TaskFactory` annotation on `public static` methods that return a `Task` or a `TaskBuilder`
 - Use descriptive test names and argument names
 - Test edge cases and error conditions
 

@@ -11,7 +11,7 @@ All framework exceptions extend `ParamixelException`.
 | --- | --- |
 | `ConfigurationException` | Invalid or unloadable configuration; thrown before any test code runs |
 | `CompilationException` | Invalid definition or plan; carries the collected diagnostics |
-| `ResolverException` | Invalid or uninvocable discovery factory |
+| `ResolverException` | Invalid or uninvocable discovery factory or run hook |
 | `ContextException` | A requested context entry is missing or holds a different type; names the entry and occurrence path |
 | `FailException` | Author-signaled failure (`FAILED`) |
 | `SkipException` | Author-signaled skip (`SKIPPED`) |

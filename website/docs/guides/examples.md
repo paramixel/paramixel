@@ -24,6 +24,7 @@ The `examples` module holds definitions executed by the Paramixel Maven plugin d
 | `examples.fixtures` | The fixture-per-environment shape with a bounded pool |
 | `examples.altcontainers` | Kafka, MongoDB, and Nginx environments with real containers |
 
-Each runnable package contains a `__ParamixelRunner__` entry point that runs everything in that package with a package
-selector. The Altcontainers examples read image versions from `docker-images.txt` resources and share the
-`environments` pool so only a bounded number of containers are alive at once.
+Most packages contain a `__ParamixelRunner__` entry point that runs everything in that package and its subpackages
+with a package selector; `examples.fixtures` has none and runs through `examples.__ParamixelRunner__`. The
+Altcontainers examples read image versions from `docker-images.txt` resources and share the `environments` pool so only
+a bounded number of containers are alive at once.

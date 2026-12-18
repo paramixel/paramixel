@@ -298,14 +298,6 @@ public class ParamixelMojo extends AbstractMojo {
     }
 
     /**
-     * Builds a {@link Selector} from POM parameters for factory discovery filtering.
-     *
-     * <p>All match parameters that are set are combined, so a run can filter by package, class and tag at once.
-     * When no match parameter is configured, the returned selector selects everything.
-     *
-     * @return the selector for factory discovery
-     */
-    /**
      * Returns the selector for the run.
      *
      * <p>The {@code match*} parameters are written into the configuration by {@link #buildConfiguration}, so the

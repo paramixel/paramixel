@@ -20,7 +20,7 @@ Use this plan when upgrading a Paramixel 2.x project directly to 6.0.0.
 ## 6.0.0 target checkpoints
 
 - Use Java 17+ and imports from `org.paramixel.api`, `org.paramixel.api.action`, `org.paramixel.api.selector`, and `org.paramixel.api.support`.
-- Define discovery entry points as public static methods annotated with `@Paramixel.TaskFactory`.
+- Define discovery entry points as public static methods annotated with `@Paramixel.Factory`.
 - Return `Action`, `Builder`, or `null` from factories; `null` produces a skipped outcome.
 - Build action trees with `Sequential`, `Parallel`, `Scope`, `Instance`, `Repeat`, `Timeout`, `Step`, and `Assert` (`Static` is deprecated since 6.2 — use `Scope` instead).
 - Read execution state from `Result.descriptor()` and the descriptor tree.

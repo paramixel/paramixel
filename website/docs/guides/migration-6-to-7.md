@@ -13,18 +13,18 @@ names the behavior changes that can affect an existing suite.
 
 | 6.x | 7.0 |
 | --- | --- |
-| `Action` / `ActionBuilder` | `Task` (definition) and `TaskBuilder` (authoring) |
+| `Action` / `Builder` (`org.paramixel.api.action`) | `Task` (definition) and `TaskBuilder` (authoring) |
 | `Step` | A child task with a body |
-| `Sequential.of(name)` | `Sequential.builder(name)` |
-| `Parallel.of(name, "pool")` | `Parallel.builder(name, Pool.named("pool"))` |
-| `Instance.of(name, Class, factory)` | `bind` for what exists, `before` + `Context.put` for what is created |
+| `Sequential.sequential(name)` / `Sequential.builder(name)` | `Sequential.builder(name)` |
+| `Parallel.parallel(name).parallelism(n)` | `Parallel.builder(name, Pool.named("pool"))` with the capacity set by `paramixel.parallelism.pool` or `Runner.Builder.pool` |
+| `Instance.instance(name, supplier)` / `Instance.instance(Type.class)` | `bind` for what exists, `before` + `Context.put` for what is created |
 | `Scope` | Task lifecycle (`before` / `after`) |
-| `Conditional` | `onlyIf(id)` on an attached child group |
-| `Loop` | `Repeat.builder(name).maxIterations(n).until(id)` as a `step` |
+| `Conditional.conditional(name, predicate)` | `onlyIf(id)` on an attached child group |
+| `Loop.loop(name)` | `Repeat.builder(name).maxIterations(n).until(id)` as a `step` |
 | `Timeout` | `timeout(Duration)` on any task |
 | `Isolated` | `isolated(lockName)` on any task |
 | `Retry` / `CleanUp` helpers | `RetryPolicy` / the `after` slot |
-| `Context.instance(Class)` | `Context.require(name, Type)` |
+| `Context.instance(Class)` / `Context.withInstance(Class, consumer)` | `Context.require(name, Type)` |
 | `@Paramixel.Factory` | `@Paramixel.TaskFactory` |
 | `Runner.run(Action)` | `Runner.run(Task)` or `Runner.run(TaskBuilder<?>)` |
 | Mutable `Descriptor` | Immutable `Result` / `TaskResult` |
@@ -94,11 +94,12 @@ public static void setUp(final Context context) throws Exception {
 
 ```java
 // 6.x
-Instance.of("scenario", Scenario.class, () -> new Scenario(environment))
-        .before("setUp()", Scenario.class, Scenario::setUp)
-        .body(Sequential.sequential("tests")
-                .step(Step.step("check", Scenario.class, Scenario::check)))
-        .after("tearDown()", Scenario.class, Scenario::tearDown);
+Instance.instance("scenario", () -> new Scenario(environment))
+        .body(Scope.scope("lifecycle")
+                .before(Step.step("setUp", Context.withInstance(Scenario.class, Scenario::setUp)))
+                .body(Sequential.sequential("tests")
+                        .child(Step.step("check", Context.withInstance(Scenario.class, Scenario::check))))
+                .after(Step.step("tearDown", Context.withInstance(Scenario.class, Scenario::tearDown))));
 
 // 7.0
 Sequential.builder(MySuite.class, "scenario")
@@ -141,10 +142,12 @@ runs as a subtree that is reported under its owning node.
 
 ## Configuration
 
-Existing keys keep their names: `paramixel.parallelism`, `paramixel.parallelism.<pool>`, `paramixel.ansi`,
-`paramixel.failureOnSkip`, `paramixel.failureOnAbort`, `paramixel.failIfNoTests`, `paramixel.failFast`,
-`paramixel.report.file`, `paramixel.match.*`, `paramixel.listener.exclude`. New keys: `paramixel.workers`,
-`paramixel.shutdown.graceMillis`, `paramixel.listener.queue.capacity`, `paramixel.listener.drainTimeoutMillis`.
+Existing keys keep their names: `paramixel.parallelism`, `paramixel.ansi`, `paramixel.failureOnSkip`,
+`paramixel.failureOnAbort`, `paramixel.failIfNoTests`, `paramixel.failFast`, `paramixel.report.file`,
+`paramixel.match.*`, `paramixel.listener.exclude`. New keys: `paramixel.parallelism.<pool>` (one per named pool),
+`paramixel.workers`, `paramixel.shutdown.graceMillis`, `paramixel.listener.queue.capacity`,
+`paramixel.listener.drainTimeoutMillis`. In 7.0, `paramixel.parallelism` bounds only the discovered root tasks; each
+`Parallel` group takes its capacity from its named pool instead of a `parallelism(n)` call.
 
 ## Migration checklist
 
@@ -155,7 +158,7 @@ Existing keys keep their names: `paramixel.parallelism`, `paramixel.parallelism.
 - Collapse repeated `.before(...)`/`.after(...)` calls into one composed subtree each.
 - Rename `@Paramixel.Factory` to `@Paramixel.TaskFactory`, and let the factory return a `TaskBuilder<?>` so a `main`
   method can call `run(factory())`.
-- Convert `Instance.of(...)` to a `before` slot that builds the fixture and stores it with `Context.put`, and keep
+- Convert `Instance.instance(...)` to a `before` slot that builds the fixture and stores it with `Context.put`, and keep
   `bind` for objects that already exist.
 - Review dependent sequences that relied on abort continuation.
 - Run the suite and inspect `result.root()` for newly visible `SKIPPED`/`CANCELED` outcomes.

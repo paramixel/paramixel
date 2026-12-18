@@ -12,7 +12,7 @@ Each node kind is a public type with static `builder` factories. The builder dec
 | --- | --- | --- | --- |
 | `Sequential` | `SequentialBuilder` | `Sequential.builder(name)`, `Sequential.builder(Owner.class, name)` | `dependent()`, `independent()` |
 | `Parallel` | `ParallelBuilder` | `Parallel.builder(name, pool)`, `Parallel.builder(Owner.class, name, pool)` | none — parallel groups have no continuation policy |
-| `Repeat` | `RepeatBuilder` | `Repeat.builder(name)`, `Repeat.builder(Owner.class, name)` | `maxIterations`, `untilPassed`, `until(id)`, `delay` |
+| `Repeat` | `RepeatBuilder` | `Repeat.builder(name)`, `Repeat.builder(Owner.class, name)` | `maxIterations`, `untilPassed`, `until(id)`, `until(BiPredicate<Context, Status>)`, `delay` |
 
 `SequentialBuilder.build()` returns `Sequential`, `ParallelBuilder.build()` returns `Parallel`, and
 `RepeatBuilder.build()` returns `Repeat`, so a helper method can declare the node type it produces.
@@ -26,7 +26,7 @@ Sequential.builder(MySuite.class, "Validation")
     .step("checkB");
 ```
 
-If `Check A` fails and `Check B` passes, both run and the group is `FAILED`.
+If `checkA` fails and `checkB` passes, both run and the group is `FAILED`.
 
 ## Parallel
 

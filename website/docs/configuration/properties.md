@@ -5,12 +5,14 @@ description: paramixel.properties keys, defaults, and precedence.
 
 # Properties
 
-Configuration is layered: classpath `paramixel.properties`, then JVM system properties, then built-in defaults. A runner
-may add a final layer for pool capacities via `Runner.Builder.pool(Pool, int)`.
+Configuration is layered. A JVM system property overrides the same key in the classpath `paramixel.properties`, and a
+built-in default applies only when neither sets the key. A runner may add a final layer for pool capacities via
+`Runner.Builder.pool(Pool, int)`, which overrides both; see [System Properties](../configuration/system-properties) for
+the full precedence.
 
 | Key | Purpose | Default |
 | --- | --- | --- |
-| `paramixel.parallelism` | Admission budget for discovered root tasks; default capacity of the `discovery` pool | processors |
+| `paramixel.parallelism` | Admission budget for discovered root tasks; default capacity of the `discovery` pool; a positive integer | processors |
 | `paramixel.parallelism.<name>` | Capacity of the named pool `<name>` | none (required) |
 | `paramixel.workers` | Maximum execution worker threads | processors |
 | `paramixel.shutdown.graceMillis` | Bounded wait for a canceled callback to quiesce | `10000` |
@@ -20,17 +22,21 @@ may add a final layer for pool capacities via `Runner.Builder.pool(Pool, int)`.
 | `paramixel.failureOnSkip` | Map a skipped run to a failing exit code | `true` |
 | `paramixel.failureOnAbort` | Map an aborted run to a failing exit code | `true` |
 | `paramixel.failIfNoTests` | Fail when discovery finds nothing | `true` |
-| `paramixel.failFast` | Stop admitting new root tasks after a root task fails (skips and aborts do not count) | `false` |
+| `paramixel.failFast` | In a discovery run, stop admitting further factories after one fails (skips and aborts do not count) | `false` |
 | `paramixel.report.file` | Report file; format follows the extension | none |
 | `paramixel.match.package.regex` | Discovery package filter | none |
 | `paramixel.match.class.regex` | Discovery class filter | none |
 | `paramixel.match.tag.regex` | Discovery tag filter | none |
-| `paramixel.listener.exclude` | Console sections to suppress | none |
+| `paramixel.listener.exclude` | Comma-separated console sections to suppress; see [Reporting](../integrations/reporting) | none |
+
+The Maven plugin also reads `paramixel.skipTests` and `paramixel.strictThreadLifecycle` (see
+[Maven Plugin](../integrations/maven-plugin)); these keys do not produce unknown-key warnings.
 
 ## Pool expressions
 
-A capacity is a positive integer, or `@cores`, `@cores*N`, `@cores/N`, resolved once against
-`Runtime.availableProcessors()` and never below one.
+A pool capacity (`paramixel.parallelism.<name>`, including `paramixel.parallelism.discovery`) is a positive integer, or
+`@cores`, `@cores*N`, `@cores/N`, resolved once against `Runtime.availableProcessors()` and never below one. The root
+`paramixel.parallelism` key and `paramixel.workers` accept only positive integers.
 
 ```properties
 paramixel.parallelism.environments=3
@@ -46,8 +52,11 @@ how many task callbacks run at once, so a capacity above the worker limit adds n
 An unknown `paramixel.*` key is reported as a warning. The effective values of `paramixel.failureOnSkip`,
 `paramixel.failureOnAbort`, `paramixel.failIfNoTests`, and `paramixel.failFast` accept only `true` or `false`,
 ignoring case and surrounding whitespace. An absent flag uses its default. A malformed value raises
-`ConfigurationException` before factory invocation or task execution. Invalid plans, including undefined pools,
-raise `CompilationException` before task callbacks run.
+`ConfigurationException` before factory invocation or task execution. `paramixel.workers`,
+`paramixel.shutdown.graceMillis`, `paramixel.listener.queue.capacity`, `paramixel.listener.drainTimeoutMillis`, and (in
+discovery runs, which read it) `paramixel.parallelism` must be positive numbers; a non-numeric or non-positive value
+also raises `ConfigurationException`. Invalid plans, including undefined pools and invalid pool capacities, raise
+`CompilationException` before task callbacks run.
 
 ## Example
 

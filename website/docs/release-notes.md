@@ -11,15 +11,15 @@ Greenfield refactor. The public action hierarchy was replaced by one immutable `
 
 **Highlights**
 
-- `Task` / `TaskBuilder` replace `Action`, `ActionBuilder`, and the per-shape classes.
+- `Task` / `TaskBuilder` replace `Action`, the `org.paramixel.api.action.Builder` interface, and the per-shape classes.
 - Fixtures live in the per-scope context: `bind(name, value)` seeds it, `put`/`require`/`find`/`remove` manage it,
   and `after` hooks release it. The framework never closes a stored value and never probes for `AutoCloseable`.
 - `Parallel.builder(name, Pool.named("..."))` replaces raw string pool identifiers; `Pool` is a value object.
-- `sequential` / `parallel` describe concurrency; `dependent()` / `independent()` describe only failure continuation and
-  exist on sequential builders only.
-- `repeat` (bounded replay) and `RetryPolicy` (bounded re-attempt) are distinct, typed policies.
+- `Sequential` / `Parallel` describe concurrency; `dependent()` / `independent()` describe only failure continuation and
+  exist on `SequentialBuilder` only.
+- `Repeat` / `RepeatPolicy` (bounded replay) and `RetryPolicy` (bounded re-attempt) are distinct, typed policies.
 - `onlyIf` conditions, `timeout`, `isolated`, `tags`, and reproducible `shuffle` are attributes of any task.
-- A pure compiler validates the plan and aggregates diagnostics before any user code runs.
+- A pure compiler validates the plan and aggregates diagnostics before any task callback runs.
 - A single-threaded scheduler with a worker pool replaces the previous engine: deterministic depth-first admission,
   non-blocking waits, explicit permit lifetimes, and deadlock protection.
 - Timeouts are cooperative and reported honestly: a callback that ignores interruption produces a non-quiescent result

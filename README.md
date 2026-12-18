@@ -83,8 +83,8 @@ One sealed definition type, `Task`, implemented by `Sequential`, `Parallel`, and
   `.after(Sequential.builder("cleanup").independent().step(tearDownB).step(tearDownA))`; a `Sequential` cleanup subtree
   is `dependent()` by default, so a failing cleanup step skips the later ones, and `independent()` is how a cleanup that
   must always finish declares itself.
-- **`repeat`, `retry`, `timeout`, `isolated`, `tags`, `shuffle`, `onlyIf(id)`** are declarations on the definition,
-  validated before anything runs.
+- **`retry`, `timeout`, `isolated`, `tags`, `shuffle`, `onlyIf(id)`** are declarations on any definition, and
+  `Repeat.builder(...)` declares bounded repetition; all of them are validated before any task callback runs.
 
 Discovery invokes providers to obtain task definitions. Paramixel validates the resulting plan before running a task
 hook, body, or runtime predicate.
@@ -112,9 +112,10 @@ pass. `Result.status()` is the semantic outcome; `Result.exitCode()` applies `pa
 ## Discovery
 
 `@Paramixel.TaskFactory` methods must be `public static`, take no parameters or exactly one `Configuration`, and return
-a `Task` or a builder, rooted at the factory's own class so its identifiers resolve. The `Configuration` parameter is the
-run's effective configuration, so configuration can decide the *shape* of the definition — which environments to author,
-which branches to include — rather than only what its tasks do at execution time. Returning `null` is an explicit skip.
+a `Task` or a builder, rooted at the factory's own class so its identifiers resolve. A class declares at most one
+factory. The `Configuration` parameter is the run's effective configuration, so configuration can decide the *shape* of
+the definition — which environments to author, which branches to include — rather than only what its tasks do at
+execution time. Returning `null` is an explicit skip.
 `@BeforeAll` / `@AfterAll` wrap the discovered run, `@Disabled` excludes a factory or run hook, `@Tag` and `Selector`
 select, and `@Priority` orders.
 
@@ -123,8 +124,8 @@ discovers. `Launcher` owns `System.exit`.
 
 ## Configuration
 
-Classpath `paramixel.properties`, then JVM system properties, then built-in defaults; a runner may override pool
-capacities explicitly. The main keys:
+JVM system properties override the classpath `paramixel.properties`, and built-in defaults fill in unset keys; a runner
+may override pool capacities explicitly with `Runner.Builder.pool`. The main keys:
 
 | Key | Meaning | Default |
 | --- | --- | --- |
@@ -134,12 +135,13 @@ capacities explicitly. The main keys:
 | `paramixel.shutdown.graceMillis` | bounded wait before reporting non-quiescence | `10000` |
 | `paramixel.failureOnSkip` / `paramixel.failureOnAbort` | exit-code mapping | `true` / `true` |
 | `paramixel.failIfNoTests` | fail when discovery finds nothing | `true` |
-| `paramixel.failFast` | stop admitting new root tasks after a root task fails (skips and aborts do not count) | `false` |
+| `paramixel.failFast` | in a discovery run, stop admitting further factories after one fails (skips and aborts do not count) | `false` |
 | `paramixel.report.file` | report file; format follows the extension | none |
 
 An unknown `paramixel.*` key is reported as a warning rather than silently ignored.
 The four boolean runner flags above accept `true` and `false`, ignoring case and surrounding whitespace. A malformed
-effective value fails configuration validation.
+effective value fails configuration validation. Every key, including the listener and console settings, is listed in
+[website/docs/configuration/properties.md](website/docs/configuration/properties.md).
 
 ## Build and test
 
@@ -149,6 +151,9 @@ effective value fails configuration validation.
 ./mvnw test -Dparamixel.skipTests   # JUnit tests only; skip Paramixel definition execution
 ./mvnw test -pl examples       # example integration tests (requires Docker)
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites, the documentation build, and the contribution workflow, and
+[RELEASING.md](RELEASING.md) for releases. The user documentation is published at <https://www.paramixel.org>.
 
 ## License
 

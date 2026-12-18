@@ -55,6 +55,10 @@ public final class Paramixel {
      * discovery continues. That makes a configuration-driven factory able to opt out of contributing a definition at
      * all.
      *
+     * <p>A class declares at most one factory, counting factories inherited from superclasses; a subclass overrides an
+     * inherited factory by redeclaring a method with the same name and parameter shape. A returned definition that has
+     * an anchor class must be anchored to the factory's declaring class.
+     *
      * <p>Discovery validates every matched factory before any test work runs, so an invalid shape fails the run with
      * {@link org.paramixel.api.exception.ResolverException} rather than executing a partial suite.
      *
@@ -165,7 +169,8 @@ public final class Paramixel {
     }
 
     /**
-     * Marks a factory method as disabled, excluding it from discovery entirely.
+     * Marks a factory method or a {@link BeforeAll}/{@link AfterAll} run hook as disabled, excluding it from discovery
+     * entirely.
      */
     @Documented
     @Retention(RetentionPolicy.RUNTIME)

@@ -2,96 +2,101 @@
 # Actions build and manual-build workflows this repository used before the move
 # to Centralia; the documentation job from CI is not mirrored.
 #
-# Java is preinstalled in the build VM under /opt/java/<N>; 17, 21 and 25 are the
-# versions CI covered. "requires" lists files that must exist inside the VM
-# before the first command runs, and "paths" puts their bin directory in front
-# of PATH. Centralia does not install or discover tools.
+# Each Java job installs its toolchain into the transient root with
+# centralia-tool from Amazon Corretto; 17, 21 and 25 are the versions CI
+# covered. "paths" puts the toolchain's bin directory in front of PATH and
+# JAVA_HOME points at the stable /tools link. Centralia does not install or
+# discover tools.
 #
 # Validate with:
 #   centralia validate .centralia/build.riffle
 
-jobs : {
-    build-java-17 : {
-        triggers : [
-            push
-            pull-request
+jobs {
+    build-java-17 {
+        triggers [
+            = push
+            = pull-request
         ]
-        labels : [
-            linux
+        labels [
+            = linux
         ]
-        timeout : 1h
-        paths : [
-            /opt/java/17/bin
+        timeout = 1h
+        paths [
+            = /tools/java/17/bin
         ]
-        environment : {
-            JAVA_HOME : /opt/java/17
-            MAVEN_OPTS : -Xmx2g -XX:+UseG1GC
+        environment {
+            JAVA_HOME = /tools/java/17
+            MAVEN_OPTS = -Xmx2g -XX:+UseG1GC
         }
-        commands : [
-            ./mvnw -B -ntp spotless:check
-            ./mvnw -B -ntp clean install
+        commands [
+            = centralia-tool setup java --distribution corretto --version 17 --link /tools/java/17
+            = ./mvnw -B -ntp spotless:check
+            = ./mvnw -B -ntp clean install
         ]
     }
-    build-java-21 : {
-        triggers : [
-            push
-            pull-request
+    build-java-21 {
+        triggers [
+            = push
+            = pull-request
         ]
-        labels : [
-            linux
+        labels [
+            = linux
         ]
-        timeout : 1h
-        paths : [
-            /opt/java/21/bin
+        timeout = 1h
+        paths [
+            = /tools/java/21/bin
         ]
-        environment : {
-            JAVA_HOME : /opt/java/21
-            MAVEN_OPTS : -Xmx2g -XX:+UseG1GC
+        environment {
+            JAVA_HOME = /tools/java/21
+            MAVEN_OPTS = -Xmx2g -XX:+UseG1GC
         }
-        commands : [
-            ./mvnw -B -ntp spotless:check
-            ./mvnw -B -ntp clean install
+        commands [
+            = centralia-tool setup java --distribution corretto --version 21 --link /tools/java/21
+            = ./mvnw -B -ntp spotless:check
+            = ./mvnw -B -ntp clean install
         ]
     }
-    build-java-25 : {
-        triggers : [
-            push
-            pull-request
+    build-java-25 {
+        triggers [
+            = push
+            = pull-request
         ]
-        labels : [
-            linux
+        labels [
+            = linux
         ]
-        timeout : 1h
-        paths : [
-            /opt/java/25/bin
+        timeout = 1h
+        paths [
+            = /tools/java/25/bin
         ]
-        environment : {
-            JAVA_HOME : /opt/java/25
-            MAVEN_OPTS : -Xmx2g -XX:+UseG1GC
+        environment {
+            JAVA_HOME = /tools/java/25
+            MAVEN_OPTS = -Xmx2g -XX:+UseG1GC
         }
-        commands : [
-            ./mvnw -B -ntp spotless:check
-            ./mvnw -B -ntp clean install -Dspotbugs.skip=true -Dpmd.skip=true
+        commands [
+            = centralia-tool setup java --distribution corretto --version 25 --link /tools/java/25
+            = ./mvnw -B -ntp spotless:check
+            = ./mvnw -B -ntp clean install -Dspotbugs.skip=true -Dpmd.skip=true
         ]
     }
-    gradle-java-17 : {
-        triggers : [
-            push
-            pull-request
+    gradle-java-17 {
+        triggers [
+            = push
+            = pull-request
         ]
-        labels : [
-            linux
+        labels [
+            = linux
         ]
-        timeout : 1h
-        paths : [
-            /opt/java/17/bin
+        timeout = 1h
+        paths [
+            = /tools/java/17/bin
         ]
-        environment : {
-            JAVA_HOME : /opt/java/17
-            GRADLE_OPTS : -Xmx2g -XX:+UseG1GC
+        environment {
+            JAVA_HOME = /tools/java/17
+            GRADLE_OPTS = -Xmx2g -XX:+UseG1GC
         }
-        commands : [
-            ./gradlew check --no-daemon
+        commands [
+            = centralia-tool setup java --distribution corretto --version 17 --link /tools/java/17
+            = ./gradlew check --no-daemon
         ]
     }
 }

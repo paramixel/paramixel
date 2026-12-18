@@ -44,8 +44,9 @@ Every node is exactly:
 bind*  →  before?  →  body? step*  →  after?
 ```
 
-A node may declare a body, children, or both. A node that declares neither is a no-op: it passes when admitted, and
-the compiler reports an `EMPTY_TASK` warning.
+A node may declare a body, children, or both. A node that declares no body, no children, no `before` or `after` slot, no
+`onlyIf` condition, and no repeat policy is a no-op: it passes when admitted, and the compiler reports an `EMPTY_TASK`
+warning. Timeouts, retry policies, locks, tags, and shuffle seeds do not count as work.
 
 - `bind` declares a value that **already exists when the plan is built**. It may be called any number of times, never
   accepts a supplier or lambda, and a duplicate name on one node throws `IllegalArgumentException`.

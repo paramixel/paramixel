@@ -21,7 +21,8 @@ package org.paramixel.api;
  *
  * <p>The order of the constants is the normal phase order of a task occurrence:
  * {@code ADMITTED → CONDITION → BEFORE → BODY → CHILDREN → AFTER → TERMINAL}.
- * A task without a phase skips it. A {@code CONDITION} phase is reported only when the task declares a condition.
+ * A task without a phase skips it. A {@code CONDITION} phase is reported only when the task declares a condition, and a
+ * {@code TIMEOUT} event is reported only when a cooperative timeout expires.
  *
  * <p>A {@code BEFORE} or {@code AFTER} phase result is reported for an identified hook slot ({@code before[setUp]}). A
  * slot that holds a task subtree is reported as an occurrence under its owner instead, and that occurrence carries its

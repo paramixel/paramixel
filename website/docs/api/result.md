@@ -19,7 +19,11 @@ public final class Result { /* immutable; obtain it from a Runner run */ }
 | `failures()` | Run-level infrastructure failures |
 | `diagnostics()` | Warnings and infrastructure notes |
 | `configurationSummary()` | Redacted summary of the effective Paramixel configuration |
+| `startedAt()` / `completedAt()` | `Optional<Instant>` run timestamps |
+| `shuffleSeed()` | `Optional<Long>` discovery shuffle seed, when the runner shuffled discovery |
 | `occurrenceCount()` / `attemptCount()` | Logical occurrences and attempt nodes; status counts sum to `occurrenceCount()` |
+| `passedCount()`, `failedCount()`, `skippedCount()`, `abortedCount()`, `canceledCount()` | Occurrences per final status |
+| `timedOutCount()` | Occurrences whose own timeout expired |
 
 ## TaskResult
 

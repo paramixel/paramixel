@@ -40,8 +40,11 @@ import org.paramixel.api.support.RetryPolicy;
  * <p>Every node follows the same grammar:
  *
  * <pre>
- * bind*  &rarr;  before?  &rarr;  step+  &rarr;  after?
+ * bind*  &rarr;  before?  &rarr;  body? step*  &rarr;  after?
  * </pre>
+ *
+ * <p>A node may declare a body, steps, or both. A node that declares no body, no steps, no {@code before} or
+ * {@code after} slot, no condition, and no repeat policy is an empty no-op (see {@link #isEmpty()}).
  *
  * <p><strong>This type is a definition, not an execution.</strong> It holds no status, no fixture, no timestamps, and
  * no builder methods. Building or compiling a definition never invokes a factory, a lifecycle callback, a body, or a

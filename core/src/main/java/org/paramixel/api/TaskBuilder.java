@@ -43,7 +43,7 @@ import org.paramixel.api.support.RetryPolicy;
  * <p>Every node follows one grammar:
  *
  * <pre>
- * bind*  &rarr;  before?  &rarr;  step+  &rarr;  after?
+ * bind*  &rarr;  before?  &rarr;  body? step*  &rarr;  after?
  * </pre>
  *
  * <ul>
@@ -52,7 +52,9 @@ import org.paramixel.api.support.RetryPolicy;
  *   <li>{@link #before(String) before} is a single slot: an annotation id, a {@link Task}, or a {@link TaskBuilder}.
  *       A value that only exists while the test runs is created there and stored with
  *       {@link Context#put(String, Object)}.</li>
- *   <li>{@link #step(String) step} adds children in declaration order.</li>
+ *   <li>{@link #body(String) body} puts a body on the node itself, and {@link #step(String) step} adds children in
+ *       declaration order; a node may have a body, steps, both, or neither ({@link Task#isEmpty()} defines when a
+ *       node is an empty no-op).</li>
  *   <li>{@link #after(String) after} is a single slot with the same three forms; it runs once the node has started,
  *       whatever failed before it.</li>
  * </ul>

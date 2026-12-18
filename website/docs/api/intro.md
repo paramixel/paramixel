@@ -9,18 +9,24 @@ The public API is `org.paramixel.api`, with sub-packages for exceptions, selecto
 
 | Type | Role |
 | --- | --- |
-| `Task` | The single immutable definition |
+| `Task` | The immutable definition: a sealed interface |
+| `Sequential`, `Parallel`, `Repeat` | The three built node types, each with static `builder` factories |
 | `TaskBuilder`, `SequentialBuilder`, `ParallelBuilder`, `RepeatBuilder` | Authoring |
+| `PhaseHook`, `TaskCallback` | A node's `before`/`after` slot and a resolved hook callback |
 | `Pool` | Logical concurrency budget (a value object) |
 | `Context` | Per-occurrence metadata plus the scope's state store |
+| `Configuration` | Typed access to configuration properties |
 | `Runner` | Compile, schedule, report; one run at a time |
 | `Result`, `TaskResult`, `PhaseResult`, `Failure` | Immutable outcome tree |
 | `Status` | Immutable status value; `Status.Kind` is the enum |
 | `ExecutionMode`, `TaskPhase` | Enumerations |
 | `Listener`, `TaskEvent` | Event contract |
-| `Paramixel` | Discovery annotations |
+| `Paramixel` | Discovery annotations and `@Paramixel.Id` |
 | `Launcher` | CLI entry point that owns `System.exit` |
 | `Version` | The framework version string |
+| `selector.Selector` | Discovery selection |
+| `support.RetryPolicy`, `support.RepeatPolicy`, `support.Backoff` | Retry and repetition policies and delay schedules |
+| `exception.*` | `ParamixelException` and its subtypes; see [Exceptions](../api/exception-reference) |
 
 ## Minimal example
 

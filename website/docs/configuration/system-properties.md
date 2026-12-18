@@ -26,5 +26,7 @@ JVM system properties override `paramixel.properties`, so any key can be set at 
 ## Security note
 
 `Configuration.defaultConfiguration()` and `systemConfiguration()` copy every JVM system property into the returned
-configuration. Paramixel only reads `paramixel.*` keys for behavior, redacts secret-looking values in diagnostics and
-reports, and never writes the full property set to a report. Avoid placing credentials in `paramixel.*` keys.
+configuration. Paramixel only reads `paramixel.*` keys for behavior and never writes the full property set to a report:
+`Result.configurationSummary()` and report files contain only `paramixel.*` keys plus a `pools` entry with the resolved
+pool capacities. The value of any key whose name contains `secret`, `token`, `password`, `credential`, `apikey`, or
+`api-key` (ignoring case) is replaced with `***`. Avoid placing credentials in `paramixel.*` keys.

@@ -13,14 +13,14 @@ Use this plan when upgrading a Paramixel 3.x project directly to 6.0.0.
 
 ## Migration focus
 
-- Replace 3.x discovery and action APIs with `@Paramixel.TaskFactory` methods returning `Action` or `Builder`.
+- Replace 3.x discovery and action APIs with `@Paramixel.Factory` methods returning `Action` or `Builder`.
 - Convert custom executable units to `step(name, ContextConsumer)`.
 - Use descriptors from `Result.descriptor()` for tree state instead of older result-tree APIs.
 
 ## 6.0.0 target checkpoints
 
 - Use Java 17+ and imports from `org.paramixel.api`, `org.paramixel.api.action`, `org.paramixel.api.selector`, and `org.paramixel.api.support`.
-- Define discovery entry points as public static methods annotated with `@Paramixel.TaskFactory`.
+- Define discovery entry points as public static methods annotated with `@Paramixel.Factory`.
 - Return `Action`, `Builder`, or `null` from factories; `null` produces a skipped outcome.
 - Build action trees with `Sequential`, `Parallel`, `Scope`, `Instance`, `Repeat`, `Timeout`, `Step`, and `Assert` (`Static` is deprecated since 6.2 — use `Scope` instead).
 - Read execution state from `Result.descriptor()` and the descriptor tree.

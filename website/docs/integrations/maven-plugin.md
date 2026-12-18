@@ -48,6 +48,12 @@ lower layers in effect, so `paramixel.failFast` or `paramixel.match.class.regex`
 The four runner flags `failIfNoTests`, `failureOnSkip`, `failureOnAbort`, and `failFast` accept `true` and `false`,
 ignoring case and surrounding whitespace. Malformed effective values fail before factory invocation.
 
-The mojo reports a failed or canceled run as `MojoFailureException`. Configuration, discovery, and plan errors become
-`MojoExecutionException`, as does empty discovery with `failIfNoTests` enabled. With `strictThreadLifecycle`,
-non-daemon threads that retain the test classloader are reported as an error rather than a warning.
+The mojo fails the build with `MojoFailureException` whenever the run's exit code is non-zero: a failed or canceled
+run, or a skipped or aborted run under `failureOnSkip` or `failureOnAbort`. Configuration, discovery, and plan errors
+become `MojoExecutionException`, as do empty discovery with `failIfNoTests` enabled and stalled listener delivery
+(`LISTENER_DRAIN_TIMEOUT`). With `strictThreadLifecycle`, non-daemon threads that retain the test classloader are
+reported as an error rather than a warning.
+
+Additional configuration keys are passed as `<properties>` entries; an entry with a missing or blank key or value fails
+the build. Discovery runs against the project's test classpath, so factories under both `src/main/java` and
+`src/test/java` are found.

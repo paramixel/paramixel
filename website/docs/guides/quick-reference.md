@@ -39,18 +39,18 @@ public static void health(final Context context) {
 | --- | --- |
 | `Sequential.builder(name)` / `Sequential.builder(Owner.class, name)` | Sequential node, unanchored or anchored for hook ids |
 | `Parallel.builder(name, Pool.named("p"))` | Parallel node; direct children hold one permit each |
-| `Repeat.builder(name).maxIterations(n)` | Bounded replay with an optional `until(...)` |
+| `Repeat.builder(name).maxIterations(n)` | Bounded replay with optional `untilPassed()`, `until(...)`, and `delay(...)` |
 | `.bind(name, value)` | Plan parameter: a value that already exists at build time |
 | `.before(id)` / `.before(Task or builder)` | One setup slot; compose several phases with a sequential subtree |
 | `.after(id)` / `.after(Task or builder)` | One cleanup slot; runs once the node has started, whatever failed |
 | `.step(id)` | Body-only child step; `.body(id)` puts a body on the current occurrence |
 | `.step(Task or builder)` | Child subtree, materialized when the parent is built |
 | `.independent()` / `.dependent()` | Sequential failure continuation (parallel has neither) |
-| `.onlyIf(id)` | Runtime condition, resolved hook must return `boolean` |
+| `.onlyIf(id)` | Runtime condition; the resolved hook returns `boolean` or `Boolean` |
 | `.retry(RetryPolicy…)` | Bounded re-attempt |
 | `.timeout(Duration)` | Cooperative deadline |
 | `.isolated("lock")` | Exclusive logical lock |
-| `.shuffle(seed)` / `.tags(…)` | Ordering and metadata |
+| `.shuffle(seed)` / `.shuffle()` / `.tags(…)` | Ordering and metadata |
 | `.build()` | Immutable snapshot of the concrete node type |
 
 ## Running

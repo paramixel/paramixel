@@ -27,9 +27,10 @@ import org.paramixel.api.exception.ConfigurationException;
 /**
  * Typed access to Paramixel configuration properties.
  *
- * <p>Configuration is resolved in layers: classpath properties from {@value #CONFIGURATION_FILE_NAME}, then JVM system
- * properties, then built-in defaults. Later layers override earlier ones. A runner may add one more layer above all of
- * them: {@code Runner.Builder.pool(Pool, int)} overrides any configured capacity for that pool.
+ * <p>Configuration is resolved in layers: JVM system properties override classpath properties from
+ * {@value #CONFIGURATION_FILE_NAME}, and built-in defaults apply only to keys that neither layer sets. A runner may add
+ * one more layer above all of them: {@code Runner.Builder.pool(Pool, int)} overrides any configured capacity for that
+ * pool.
  *
  * <p><strong>Security note:</strong> {@link #defaultConfiguration()} and {@link #systemConfiguration()} copy every JVM
  * system property, including values an application may consider sensitive. Paramixel never reads credentials, redacts

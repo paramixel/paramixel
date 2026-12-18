@@ -38,11 +38,17 @@ report-file writer when `paramixel.report.file` is set.
   such as `NON_QUIESCENT`, so console summaries and report files show them.
 - A listener must not re-enter the running `Runner`.
 
-## TaskEvent
+## Warnings
 
-`onWarning(String)` reports conditions that do not fail the run but change behavior — for example, a
-configuration key that was removed and now has no effect. The runner reports each detected condition
-at most once per JVM, before execution begins.
+`onWarning(String)` reports conditions that do not fail the run but change behavior. A run reports a warning for:
+
+- an unknown `paramixel.*` configuration key, once per key, at run start;
+- a configured `paramixel.match.*` key that an explicit `Runner.run(Selector)` ignores;
+- a discovered factory or run hook that returned `null` and was skipped;
+- compiler warnings, such as `EMPTY_TASK` for a task that declares no work;
+- a run cancellation request, for example from `Runner.close()`, with its reason.
+
+## TaskEvent
 
 ```java
 public final class TaskEvent {
@@ -60,5 +66,6 @@ public final class TaskEvent {
 }
 ```
 
-Phases: `ADMITTED`, `CONDITION`, `BEFORE`, `BODY`, `TIMEOUT`, `CHILDREN`, `AFTER`, `TERMINAL`. A complete stream delivers exactly one `TERMINAL` event per occurrence; events for
-the same occurrence always respect legal phase order.
+Phases: `ADMITTED`, `CONDITION`, `BEFORE`, `BODY`, `TIMEOUT`, `CHILDREN`, `AFTER`, `TERMINAL`. A complete stream
+delivers exactly one `TERMINAL` event per occurrence; events for the same occurrence always respect legal phase order.
+`elapsed()` is present only on `TIMEOUT` and `TERMINAL` events.

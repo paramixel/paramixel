@@ -19,7 +19,7 @@ Result result = runner.run(selector);
 | `packageTreeOf(Class)` | Include a package and its subpackages |
 | `excludePackageTreeOf(Class)` | Exclude a package and its subpackages |
 | `packagePattern(Pattern)` / `excludePackagePattern` | Match package names |
-| `classOf(Class)` / `classPattern` / `excludeClassPattern` | Match classes |
+| `classOf(Class)` / `excludeClassOf(Class)` / `classPattern` / `excludeClassPattern` | Match classes (patterns match fully qualified names) |
 | `tagPattern` / `excludeTagPattern` | Match `@Paramixel.Tag` values |
 | `Selector.configured()` / `Selector.fromConfiguration(Configuration)` | Use `paramixel.match.*` keys |
 | `selector.and(other)` | Intersect selections |
@@ -30,7 +30,10 @@ Result result = runner.run(selector);
   selector, the runner warns rather than merging them silently.
 - `Runner.run()` uses the configured selection.
 - A selection that matches nothing reports `SKIPPED`; `paramixel.failIfNoTests` (default `true`) decides the exit code.
-- Selection filters factories only. `@BeforeAll` and `@AfterAll` hooks wrap the whole run and are always discovered.
+- Selection filters factories only. `@BeforeAll` and `@AfterAll` hooks wrap the whole run and are always discovered,
+  but their tasks run only when at least one selected factory contributes a task.
+- Dimensions are ANDed; within a dimension any include may match and no exclude may match. An empty builder selects
+  everything.
 - Patterns use `Matcher.matches()` (full-string) semantics. Use `.*` for a substring match and `Pattern.quote` for a
   literal; an unescaped `.` is a wildcard.
 - A tag include matches a class only when at least one of its tags matches, so an untagged class is never selected by a

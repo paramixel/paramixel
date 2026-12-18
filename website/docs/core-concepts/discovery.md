@@ -31,10 +31,17 @@ public static TaskBuilder<?> factory() {
 ```
 
 A factory may return a built `Task` or a `TaskBuilder<?>`; the framework builds a builder. A factory returning `null` is
-an explicit skip with a recorded reason. If every selected factory returns `null`,
-`paramixel.failIfNoTests` decides the exit code. Any other invalid shape — not `static`, parameters other than the sole
-`Configuration`, or an unrelated return type — fails the run with `ResolverException` **before** any discovered test code
-runs.
+an explicit skip, reported as a warning that names the method. If every selected factory returns `null`,
+`paramixel.failIfNoTests` decides the exit code. Any other invalid shape — not `public static`, parameters other than the
+sole `Configuration`, or an unrelated return type — fails the run with `ResolverException` **before** any discovered test
+code runs.
+
+- A class declares at most one `@Paramixel.TaskFactory` method, counting factories inherited from superclasses. A
+  subclass overrides an inherited factory by redeclaring a method with the same name and parameter shape.
+- A returned definition that names an anchor class (`Sequential.builder(MySuite.class, ...)`) must name the factory's
+  own class; a definition anchored to another class fails with `ResolverException`. The same rule applies to run
+  hooks.
+- A method cannot be both `@Paramixel.TaskFactory` and a run hook.
 
 Definition validation failures reported as `CompilationException` retain their diagnostics in either return form.
 
@@ -75,11 +82,17 @@ Paramixel (independent sequential root)
   AfterAll hooks (when any)
 ```
 
+- `@BeforeAll` and `@AfterAll` methods are `public static`, take no parameters, and return a `Task` or a builder;
+  returning `null` skips the hook with a warning. Hooks are ordered by `@Paramixel.Priority` on the declaring class
+  (higher first), then by package, class, and method name; `AfterAll` hooks run in reverse of that order.
 - A failing or skipping `BeforeAll` hook skips the factories.
-- `AfterAll` hooks still run after a started run, in reverse order. A failing hook does not prevent the remaining
-  `AfterAll` hooks from running.
+- `AfterAll` hooks still run after a started run. A failing hook does not prevent the remaining `AfterAll` hooks from
+  running.
+- When no factory contributes a task, nothing is composed and no `BeforeAll` or `AfterAll` task runs. If factories
+  exist but all return `null`, the `@BeforeAll` methods have already been invoked to obtain their definitions.
 - `tasks` is the fail-fast scope: with `paramixel.failFast=true`, a failed factory (`FAILED`, including a timeout)
-  stops admitting later ones. A skipped or aborted factory does not.
+  stops admitting later ones. A skipped or aborted factory does not. Fail-fast applies only to discovery runs;
+  `Runner.run(Task)` and `Runner.run(TaskBuilder<?>)` ignore it.
 - Capacity of the `discovery` pool defaults to `paramixel.parallelism`; override it with
   `Runner.Builder.pool(Pool.named("discovery"), n)` or `paramixel.parallelism.discovery`.
 

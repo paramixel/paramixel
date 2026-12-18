@@ -33,7 +33,7 @@ public final class ElapsedTimeFormatter {
      * Formats a duration given in milliseconds into a human-readable string.
      *
      * <p>When the duration is less than one second, the result is just the raw millisecond value
-     * (e.g. {@code "123ms"}). For longer durations, a compact form is used (e.g. {@code "1m 30s (90000ms)"}).
+     * (e.g. {@code "123 ms"}). For longer durations, a compact form is used (e.g. {@code "1 m 30 s 0 ms (90000 ms)"}).
      *
      * @param milliseconds the elapsed time in milliseconds
      * @return the formatted elapsed-time string
@@ -54,7 +54,7 @@ public final class ElapsedTimeFormatter {
     /**
      * Formats a duration given in milliseconds into a compact human-readable form.
      *
-     * <p>Non-zero larger units are included, e.g. {@code "1h 2m 3s 400ms"} or {@code "5s 0ms"}.
+     * <p>Non-zero larger units are included, e.g. {@code "1 h 2 m 3 s 400 ms"} or {@code "5 s 0 ms"}.
      *
      * @param milliseconds the duration in milliseconds
      * @return the formatted duration string

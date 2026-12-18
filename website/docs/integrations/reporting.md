@@ -10,9 +10,21 @@ Every reporter reads the same immutable `Result`, so console output, report file
 ## Console
 
 `Listener.defaultListener(configuration)` wires the status lines and the summary tree. Sections can be suppressed with
-`paramixel.listener.exclude`: `status` (status header and footer), `summary.tree`, `summary.header`, `summary.footer`,
-`quiet` (status and summary tree), `all`, or any single section token. Colors follow `paramixel.ansi` (`true`, `false`,
-`auto`).
+`paramixel.listener.exclude`, a comma-separated list of tokens:
+
+| Token | Suppresses |
+| --- | --- |
+| `status.header` | The `Paramixel <version>` header line and the "No task factories discovered" notice |
+| `status.footer` | The `PASS run <run-id> in <duration>` footer line |
+| `summary.header` | The `Paramixel Summary` title and its rules |
+| `summary.tree` | The summary result tree |
+| `summary.footer` | The run totals and the `result:` line |
+| `status` | `status.header` and `status.footer` |
+| `quiet` | `status.header`, `status.footer`, and `summary.tree` |
+| `all` | Every token above |
+
+No token suppresses the per-occurrence status lines, warnings, failure details, infrastructure failures, or
+diagnostics. Colors follow `paramixel.ansi` (`true`, `false`, `auto`).
 
 Every Paramixel console line begins with `[PARAMIXEL] `; the word `PARAMIXEL` is blue when ANSI output is enabled. Status
 lines use an unpadded short label followed by one space, and they end with the occurrence's elapsed time:
@@ -20,8 +32,11 @@ lines use an unpadded short label followed by one space, and they end with the o
 ```text
 [PARAMIXEL] PASS KafkaTest > apache/kafka:3.7.2 > tests > produce() (42 ms)
 [PARAMIXEL] FAIL Probe > verify (3 ms) — java.lang.AssertionError: boom
-[PARAMIXEL] PASS run (1240 ms)
 ```
+
+When the run completes, a footer line reports the run status, the run identifier, and the total elapsed time, for
+example `[PARAMIXEL] PASS run 7c9e6679-7425-40de-944b-e07fc1f90ae7 in 1 s 240 ms`; a non-quiescent run adds
+`(non-quiescent)`.
 
 Framework scaffolding added by discovery (the synthetic root, the hook-gating group, and the factory group) is excluded
 from display paths, so a factory's path starts at the factory name instead of repeating a constant framework prefix.
@@ -41,7 +56,7 @@ task that schedules children carries a `(sequential)` or `(parallel)` suffix: a 
 a scheduling mode for it would claim something that never happens:
 
 ```text
-[PARAMIXEL] PASS run (1240 ms)
+[PARAMIXEL] PASS run 7c9e6679-7425-40de-944b-e07fc1f90ae7 in 1 s 240 ms
 [PARAMIXEL] -----------------
 [PARAMIXEL] Paramixel Summary
 [PARAMIXEL] -----------------

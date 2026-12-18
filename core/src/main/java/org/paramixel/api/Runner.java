@@ -85,7 +85,7 @@ public interface Runner extends AutoCloseable {
      * @throws NullPointerException if {@code definition} is {@code null}
      * @throws ConfigurationException if the configuration is invalid
      * @throws CompilationException if the definition or plan is invalid
-     * @throws IllegalStateException if a run is already in progress on this runner
+     * @throws IllegalStateException if this runner is closed or already has a run in progress
      */
     Result run(Task definition);
 
@@ -113,7 +113,7 @@ public interface Runner extends AutoCloseable {
      * @throws ConfigurationException if the configuration is invalid
      * @throws ResolverException if discovery or factory validation fails
      * @throws CompilationException if the discovered definition is invalid
-     * @throws IllegalStateException if a run is already in progress on this runner
+     * @throws IllegalStateException if this runner is closed or already has a run in progress
      */
     Result run(Selector selector);
 
@@ -124,7 +124,7 @@ public interface Runner extends AutoCloseable {
      * @throws ConfigurationException if the configuration is invalid
      * @throws ResolverException if discovery or factory validation fails
      * @throws CompilationException if the discovered definition is invalid
-     * @throws IllegalStateException if a run is already in progress on this runner
+     * @throws IllegalStateException if this runner is closed or already has a run in progress
      */
     Result run();
 

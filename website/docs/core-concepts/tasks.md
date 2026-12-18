@@ -5,8 +5,9 @@ description: One immutable definition type for steps, groups, conditions, repeti
 
 # Tasks
 
-`Task` is the only execution definition type in Paramixel 7. A step, a group, a scope, a conditional, a
-repetition, and a timeout boundary are all the same immutable `Task` with different typed attributes.
+`Task` is the only execution definition type in Paramixel 7: a sealed interface implemented by `Sequential`,
+`Parallel`, and `Repeat`. A step, a group, a scope, a conditional, and a timeout boundary are all `Task` nodes with
+different typed attributes; `Repeat` is the node kind for bounded repetition.
 
 ```java
 public sealed interface Task permits Sequential, Parallel, Repeat {
@@ -85,7 +86,7 @@ switches, and they affect only the direct children of the task that declares the
 | `timeout(Duration)` | Cooperative deadline for the task and its subtree |
 | `retry(RetryPolicy)` | Bounded re-attempt of a non-success status |
 | `step(Repeat.builder(name).maxIterations(n).until(id))` | Bounded intentional replay with an optional stop predicate |
-| `onlyIf(id)` | Runtime condition evaluated after admission; the hook returns `boolean` |
+| `onlyIf(id)` | Runtime condition evaluated after admission; the hook returns `boolean` or `Boolean` |
 | `isolated(lockName)` | Exclusive logical lock held for the task's lifetime |
 | `tags(String…)` | Runtime context and result metadata |
 | `shuffle(seed)` / `shuffle()` | Reproducible child order, recorded in the result |
