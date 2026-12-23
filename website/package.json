@@ -54,7 +54,7 @@
     },
     "joi": "18.3.2",
     "@babel/core": "7.29.21",
-    "launch-editor": "2.14.2",
+    "launch-editor": "3.0.0",
     "postcss": "8.5.35",
     "fast-uri": "4.2.4",
     "svgo": "4.1.0",
