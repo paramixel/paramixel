@@ -25,15 +25,14 @@ but cannot be read raises `ConfigurationException`.
 
 ## Typed accessors
 
-`getString`, `getBoolean`, `getInteger`, `getLong`, and `get(key, transformer)` return optionals. Invalid numeric
-values and errors from `get(key, transformer)` throw `ConfigurationException`. `keySet()` returns an immutable set of
-property names. `Configuration.poolKey(name)` builds `paramixel.parallelism.<name>`, and each documented key has a
-constant, such as `Configuration.WORKERS` or `Configuration.FAIL_FAST`.
+`getString`, `getBoolean`, `getInteger`, and `getLong` return optionals. `getBoolean` parses only `"true"` (ignoring
+case and surrounding whitespace) as true; other present values evaluate to false. Invalid numeric values throw
+`ConfigurationException`. `keySet()` returns an immutable set of property names. Each documented key has a constant,
+such as `Configuration.WORKERS` or `Configuration.FAIL_FAST`; a named pool's key is built by convention as
+`paramixel.parallelism.<name>`.
 
-`getBoolean()` and `parseBoolean()` recognize `true` case-insensitively after stripping surrounding whitespace.
-Other present values evaluate to `false`. The runner separately validates its four built-in boolean flags after
-configuration precedence is applied.
-
-Unknown `paramixel.*` keys are reported as warnings at run start. `Result.configurationSummary()` holds only
-`paramixel.*` keys plus resolved pool capacities, and values of secret-looking keys are redacted; see
+The runner separately validates its four built-in boolean flags (`failureOnSkip`, `failureOnAbort`, `failIfNoTests`,
+`failFast`) after configuration precedence is applied. Unknown `paramixel.*` keys are reported as
+`UNKNOWN_CONFIGURATION_KEY` diagnostics at run start. `Result.configurationSummary()` holds only `paramixel.*` keys plus
+resolved pool capacities, and values of secret-looking keys are redacted; see
 [System Properties](../configuration/system-properties#security-note).

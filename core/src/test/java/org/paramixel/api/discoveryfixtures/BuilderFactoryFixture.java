@@ -40,8 +40,7 @@ public final class BuilderFactoryFixture {
      */
     @Paramixel.TaskFactory
     public static TaskBuilder<?> factory() {
-        return Sequential.builder(BuilderFactoryFixture.class, "builder-factory")
-                .step("run");
+        return Sequential.builder("builder-factory").step("run", BuilderFactoryFixture::run);
     }
 
     /**
@@ -49,8 +48,7 @@ public final class BuilderFactoryFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         DiscoveryFixtures.RECORDED.add("builder-factory");
     }
 }

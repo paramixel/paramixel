@@ -19,6 +19,7 @@ package org.paramixel.api.discoveryfixtures;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import org.paramixel.api.Configuration;
 
 /**
  * Shared recording state for discovery fixtures.
@@ -29,10 +30,16 @@ public final class DiscoveryFixtures {
     public static final List<String> RECORDED = Collections.synchronizedList(new ArrayList<>());
 
     /** Whether the before-all hook should fail. */
-    public static volatile boolean failBeforeAll;
+    public static volatile boolean failBeforeRun;
 
     /** Whether to add an after-all hook that fails before the normal after-all hook. */
-    public static volatile boolean failAfterAll;
+    public static volatile boolean failAfterRun;
+
+    /** The configuration passed to the before-run hook, or {@code null}. */
+    public static volatile Configuration beforeRunConfiguration;
+
+    /** The configuration passed to the after-run hook, or {@code null}. */
+    public static volatile Configuration afterRunConfiguration;
 
     /** A task the close-during-discovery factory runs while it is being invoked, or {@code null}. */
     public static volatile Runnable factoryHook;
@@ -52,9 +59,11 @@ public final class DiscoveryFixtures {
      */
     public static void reset() {
         RECORDED.clear();
-        failBeforeAll = false;
-        failAfterAll = false;
+        failBeforeRun = false;
+        failAfterRun = false;
         factoryHook = null;
+        beforeRunConfiguration = null;
+        afterRunConfiguration = null;
         failFastMode = "pass";
     }
 }

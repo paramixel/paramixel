@@ -17,15 +17,19 @@
 package org.paramixel.api;
 
 /**
- * A runnable that may throw a checked exception.
+ * Contributes bound values to a node.
+ *
+ * <p>A binder is invoked immediately when {@link TaskBuilder#bind(Binder)} is called, so the values it contributes are
+ * captured when the plan is built, like direct {@code bind(key, value)} calls. An exception the binder throws
+ * propagates unchanged.
  */
 @FunctionalInterface
-interface ThrowingRunnable {
+public interface Binder {
 
     /**
-     * Runs the operation.
+     * Binds this binder's values.
      *
-     * @throws Throwable if the operation fails
+     * @param bindings the write-only target bindings; never {@code null}
      */
-    void run() throws Throwable;
+    void bindTo(Bindings bindings);
 }

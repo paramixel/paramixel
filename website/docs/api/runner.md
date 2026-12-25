@@ -12,24 +12,23 @@ Runner runner = Runner.builder()
         .listener(listener)
         .build();
 
-Result result = runner.run(definition);       // no discovery, no hooks
+Result direct = runner.run(definition);       // Task or builder; no discovery, no run hooks
 Result discovered = runner.run(selector);     // discover exactly this selection
 Result configured = runner.run();             // use the configured selection
-int exitCode = result.exitCode();
+int exitCode = direct.exitCode();
 ```
 
 `Runner` is `AutoCloseable`. `close()` requests cooperative cancellation of an active run, including one that is still
 discovering factories, and is idempotent. A closed runner rejects further runs. Discovery checks cancellation between
 provider calls. A provider already invoked can finish its current call. When it returns normally and cancellation is
-observed before compilation, the runner discards partial definitions, signals discovery completion with an empty
-optional, and returns `CANCELED` with no root and exit code `1`. Provider exceptions still surface.
+observed before compilation, the runner discards partial definitions, does not signal discovery completion, and returns
+`CANCELED` with no root and exit code `1`. Provider exceptions still surface.
 
 ## Entry points
 
 | Method | Behavior |
 | --- | --- |
-| `run(Task)` | Executes the supplied definition. No classpath scan and no `@BeforeAll`/`@AfterAll`. |
-| `run(TaskBuilder<?>)` | Acquires the run slot before building, then executes the definition directly. |
+| `run(TaskSource)` | Executes the supplied definition, which may be a built `Task` or a builder. No classpath scan and no `@BeforeRun`/`@AfterRun`. |
 | `run(Selector)` | Discovers factories with exactly that selector. A configured `paramixel.match.*` key the selector does not use is reported as a warning instead of being merged silently. |
 | `run()` | Discovers with the configured selection. |
 
@@ -39,14 +38,15 @@ optional, and returns `CANCELED` with no root and exit code `1`. Provider except
   concurrently and share no mutable framework state.
 - **Validation first.** Malformed runner flags throw `ConfigurationException` before provider or task callbacks run.
   Discovery invokes providers to produce definitions. Definition and plan validation complete before task callbacks run.
-  A `CompilationException` surfaces regardless of the factory return type. Invalid declarations and other provider
-  invocation errors surface as `ResolverException`.
+  A `CompilationException` surfaces regardless of the factory return type; an invalid factory or run-hook method shape
+  is also reported as a `CompilationException`.
 - **Synchronous completion.** A normal run returns after every occurrence settled and every finalizer ran.
 - **Non-quiescent runs.** A run whose callback ignored cancellation past the grace period returns with
   `result.isQuiescent() == false`, withheld cleanup, and a non-zero exit code.
-- **Pool capacity precedence.** `Runner.Builder.pool(Pool, int)` → `paramixel.parallelism.<name>` → error for a user
-  pool. A capacity is a cap, not a reservation: it creates no threads and does not guarantee concurrency, and
-  `paramixel.workers` separately bounds execution threads, so a capacity above that limit adds no concurrency.
+- **Pool capacity precedence.** `Runner.Builder.pool(Pool, int)` → `paramixel.parallelism.<name>` →
+  `paramixel.parallelism`. A capacity is a cap, not a reservation: it creates no threads and does not guarantee
+  concurrency, and `paramixel.workers` separately bounds execution threads, so a capacity above that limit adds no
+  concurrency.
 
 ## Builder
 
@@ -58,8 +58,9 @@ Runner.Builder builder = Runner.builder()
         .shuffle(seed);          // or shuffle() to generate a seed
 ```
 
-`shuffle` affects discovery ordering only; a direct definition controls its own shuffle. The effective seed is reported
-in `Result.shuffleSeed()`.
+`shuffle` sets the single run seed used by every task that opts in with `.shuffle()`. The effective seed is reported
+in `Result.shuffleSeed()`; when the builder is not told to shuffle, the runner still records a generated seed so the
+result always carries one.
 
 ## Launcher and exit codes
 

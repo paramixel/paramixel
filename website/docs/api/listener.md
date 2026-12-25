@@ -9,8 +9,8 @@ description: Event delivery, isolation, ordering, and bounded buffering.
 public interface Listener {
     default void onRunStarted(Configuration configuration) {}
     default void onDiscoveryStarted() {}
-    default void onDiscoveryCompleted(Optional<Task> root) {}
-    default void onWarning(String message) {}
+    default void onDiscoveryCompleted(Task root) {}
+    default void onDiagnostic(Diagnostic diagnostic) {}
     default void onTaskEvent(TaskEvent event) {}
     default void onRunCompleted(Result result) {}
 }
@@ -26,46 +26,57 @@ report-file writer when `paramixel.report.file` is set.
 - At `paramixel.listener.queue.capacity` (default 8192) queued events, the scheduler pauses admission and ordinary
   callbacks rather than dropping events. Task deadlines still advance. A bounded reserve sized to the compiled plan
   holds events from in-flight work, timeouts, cancellation, and cleanup until the listener catches up.
-- An exception thrown by a listener is isolated and recorded as a run diagnostic; it never changes a task's status.
+- An exception thrown by a listener is isolated and recorded as a `LISTENER_FAILURE` diagnostic; it never changes a
+  task's status.
 - `paramixel.listener.drainTimeoutMillis` (default 30000) limits how long delivery can make **no progress** while under
   backpressure or during final delivery. A slow listener that keeps making progress does not lose events. A stalled
   listener is interrupted, undelivered events are discarded, and any still-active run is cooperatively canceled.
-  The returned `Result` records `LISTENER_DRAIN_TIMEOUT` and has a nonzero exit code, even if the completed tasks passed.
-  An uncooperative listener may still be running; task quiescence does not imply listener quiescence.
+  The returned `Result` records a `LISTENER_DRAIN_TIMEOUT` infrastructure failure and has a nonzero exit code, even if
+  the completed tasks passed. An uncooperative listener may still be running; task quiescence does not imply listener
+  quiescence.
 - `onRunCompleted` runs on the dispatcher thread only after the complete event stream has been delivered. If the
   completion callback itself stalls, the same no-progress interval bounds the wait for it.
 - The `Result` passed to `onRunCompleted` already carries the run's diagnostics, including infrastructure diagnostics
   such as `NON_QUIESCENT`, so console summaries and report files show them.
+- `onDiscoveryCompleted` is invoked only when discovery produced a root task.
 - A listener must not re-enter the running `Runner`.
 
-## Warnings
+## Diagnostics
 
-`onWarning(String)` reports conditions that do not fail the run but change behavior. A run reports a warning for:
+`onDiagnostic(Diagnostic)` reports conditions that do not fail the run but change behavior. A `Diagnostic` has
+`severity()` (`ERROR` or `WARNING`), a stable `code()`, `message()`, `path()`, and an optional `hint()`. Run-level
+warnings include:
 
-- an unknown `paramixel.*` configuration key, once per key, at run start;
-- a configured `paramixel.match.*` key that an explicit `Runner.run(Selector)` ignores;
-- a discovered factory or run hook that returned `null` and was skipped;
+- `UNKNOWN_CONFIGURATION_KEY` — an unknown `paramixel.*` configuration key, once per key, at run start;
+- `SELECTOR_IGNORES_CONFIGURATION` — a configured `paramixel.match.*` key that an explicit `Runner.run(Selector)`
+  ignores;
+- `FACTORY_SKIPPED` — a discovered factory or run hook that returned `null`;
 - compiler warnings, such as `EMPTY_TASK` for a task that declares no work;
-- a run cancellation request, for example from `Runner.close()`, with its reason.
+- `RUN_CANCELED` — a run cancellation request, for example from `Runner.close()`;
+- `LISTENER_FAILURE` — an exception thrown by a listener.
+
+`CompilationException.diagnostics()` exposes the collected `Diagnostic` entries for an invalid plan; `Result.failures()`
+carries run-level infrastructure failures.
 
 ## TaskEvent
 
 ```java
-public final class TaskEvent {
-    public long sequence();                 // monotonic per run
-    public String runId();
-    public String occurrenceId();
-    public Optional<String> parentOccurrenceId();
-    public String name();
-    public String path();
-    public TaskPhase phase();
-    public int attempt();
-    public Status status();
-    public Instant timestamp();
-    public Optional<Duration> elapsed();
+public interface TaskEvent {
+    long sequence();                        // monotonic per run
+    String runId();
+    String occurrenceId();
+    Optional<String> parentOccurrenceId();
+    String name();
+    String path();
+    TaskPhase phase();
+    int attempt();
+    Optional<Status> status();
+    Instant timestamp();
+    Optional<Duration> elapsed();
 }
 ```
 
-Phases: `ADMITTED`, `CONDITION`, `BEFORE`, `BODY`, `TIMEOUT`, `CHILDREN`, `AFTER`, `TERMINAL`. A complete stream
-delivers exactly one `TERMINAL` event per occurrence; events for the same occurrence always respect legal phase order.
-`elapsed()` is present only on `TIMEOUT` and `TERMINAL` events.
+`TaskPhase` values: `ADMITTED`, `CONDITION`, `BEFORE`, `TIMEOUT`, `CHILDREN`, `AFTER`, `TERMINAL`. A leaf task runs its
+hook in the `CHILDREN` phase, where a non-leaf task runs its children; there is no separate body phase. A complete
+stream delivers exactly one `TERMINAL` event per occurrence; events for the same occurrence always respect legal phase
+order. `elapsed()` is present only on `TIMEOUT` and `TERMINAL` events.

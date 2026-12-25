@@ -21,6 +21,7 @@ import java.time.Duration;
 import nonapi.org.paramixel.support.AnsiColor;
 import nonapi.org.paramixel.support.ElapsedTimeFormatter;
 import org.paramixel.api.Configuration;
+import org.paramixel.api.Diagnostic;
 import org.paramixel.api.Failure;
 import org.paramixel.api.Listener;
 import org.paramixel.api.Result;
@@ -76,7 +77,7 @@ public final class SummaryListener implements Listener {
                     + "] " + failure.message()));
             failure.throwable().ifPresent(throwable -> out.println(console.line("  " + throwable)));
         }
-        for (String diagnostic : result.diagnostics()) {
+        for (Diagnostic diagnostic : result.diagnostics()) {
             out.println(console.line(console.color(AnsiColor.BOLD_GRAY_TEXT, "diagnostic") + " " + diagnostic));
         }
         if (console.enabled("summary.footer")) {

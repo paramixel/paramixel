@@ -17,21 +17,21 @@
 package org.paramixel.api;
 
 /**
- * Consumes a value and may throw a checked exception.
+ * A runtime condition that gates a task's normal work.
  *
- * <p>Task bodies, lifecycle callbacks, and resource release callbacks use this type so that method references to
- * test methods with checked exceptions need no adapter.
- *
- * @param <T> the consumed value type
+ * <p>The condition runs once per attempt, on a worker thread, before the task's {@code before} slot. A {@code false}
+ * result skips the task's normal work and records the reason {@code "condition was false"}; a thrown exception fails
+ * the task with its classification.
  */
 @FunctionalInterface
-interface ThrowingConsumer<T> {
+public interface Condition {
 
     /**
-     * Consumes the supplied value.
+     * Tests the condition.
      *
-     * @param value the value; never {@code null}
-     * @throws Throwable if consumption fails
+     * @param context the execution context of the occurrence; never {@code null}
+     * @return {@code true} when the task's normal work should run
+     * @throws Throwable if the condition fails
      */
-    void accept(T value) throws Throwable;
+    boolean test(Context context) throws Throwable;
 }

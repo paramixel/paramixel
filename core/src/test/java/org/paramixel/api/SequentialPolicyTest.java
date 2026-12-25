@@ -41,22 +41,22 @@ class SequentialPolicyTest {
     void dependentStopsAfterFailure() {
         final AtomicInteger later = new AtomicInteger();
         final Task definition = Sequential.builder("root")
-                .step("a", () -> {
+                .step("a", context -> {
                     throw new IllegalStateException("boom");
                 })
-                .step("b", later::incrementAndGet)
-                .step("c", later::incrementAndGet)
+                .step("b", context -> later.incrementAndGet())
+                .step("c", context -> later.incrementAndGet())
                 .build();
 
         final var result = run(definition);
         final var children = result.root().orElseThrow().children();
 
         assertThat(later).hasValue(0);
-        assertThat(children.get(0).status().kind()).isEqualTo(Status.Kind.FAILED);
-        assertThat(children.get(1).status().kind()).isEqualTo(Status.Kind.SKIPPED);
+        assertThat(children.get(0).status().outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(children.get(1).status().outcome()).isEqualTo(Outcome.SKIPPED);
         assertThat(children.get(1).reason().orElseThrow()).contains("dependency");
-        assertThat(children.get(2).status().kind()).isEqualTo(Status.Kind.SKIPPED);
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(children.get(2).status().outcome()).isEqualTo(Outcome.SKIPPED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.FAILED);
     }
 
     @Test
@@ -65,19 +65,19 @@ class SequentialPolicyTest {
         final List<String> calls = new ArrayList<>();
         final Task definition = Sequential.builder("root")
                 .independent()
-                .step("a", () -> {
+                .step("a", context -> {
                     calls.add("a");
                     throw new IllegalStateException("boom");
                 })
-                .step("b", () -> calls.add("b"))
+                .step("b", context -> calls.add("b"))
                 .build();
 
         final var result = run(definition);
 
         assertThat(calls).containsExactly("a", "b");
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.FAILED);
-        assertThat(result.root().orElseThrow().children().get(1).status().kind())
-                .isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(result.root().orElseThrow().children().get(1).status().outcome())
+                .isEqualTo(Outcome.PASSED);
     }
 
     @Test
@@ -85,19 +85,19 @@ class SequentialPolicyTest {
     void dependentStopsAfterAbort() {
         final AtomicInteger later = new AtomicInteger();
         final Task definition = Sequential.builder("root")
-                .step("a", () -> {
+                .step("a", context -> {
                     throw AbortException.abort("assumption failed");
                 })
-                .step("b", later::incrementAndGet)
+                .step("b", context -> later.incrementAndGet())
                 .build();
 
         final var result = run(definition);
         final var children = result.root().orElseThrow().children();
 
         assertThat(later).hasValue(0);
-        assertThat(children.get(0).status().kind()).isEqualTo(Status.Kind.ABORTED);
-        assertThat(children.get(1).status().kind()).isEqualTo(Status.Kind.SKIPPED);
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.ABORTED);
+        assertThat(children.get(0).status().outcome()).isEqualTo(Outcome.ABORTED);
+        assertThat(children.get(1).status().outcome()).isEqualTo(Outcome.SKIPPED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.ABORTED);
     }
 
     @Test
@@ -106,42 +106,40 @@ class SequentialPolicyTest {
         final List<String> calls = new ArrayList<>();
         final Task definition = Sequential.builder("root")
                 .independent()
-                .step("abort", () -> {
+                .step("abort", context -> {
                     calls.add("abort");
                     throw AbortException.abort("assumption failed");
                 })
-                .step("skip", () -> {
+                .step("skip", context -> {
                     calls.add("skip");
                     throw SkipException.skip("not applicable");
                 })
-                .step("pass", () -> calls.add("pass"))
+                .step("pass", context -> calls.add("pass"))
                 .build();
 
         final var result = run(definition);
 
         assertThat(calls).containsExactly("abort", "skip", "pass");
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.ABORTED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.ABORTED);
     }
 
     @Test
-    @DisplayName("FAIL-06: a passed body with a failed child reports the task as failed")
-    void bodyPassesButChildFails() {
+    @DisplayName("FAIL-06: a passed hook with a failed child reports the task as failed")
+    void hookPassesButChildFails() {
         final Task definition = Sequential.builder("task")
-                .step(
-                        "body",
-                        () -> {},
-                        children -> children.step("child", () -> {
-                            throw new IllegalStateException("child failed");
-                        }))
+                .step("body", context -> {})
+                .step("child", context -> {
+                    throw new IllegalStateException("child failed");
+                })
                 .build();
 
         final var result = run(definition);
         final var node = result.root().orElseThrow();
         final var body = node.children().get(0);
 
-        assertThat(node.status().kind()).isEqualTo(Status.Kind.FAILED);
-        assertThat(body.status().kind()).isEqualTo(Status.Kind.FAILED);
-        assertThat(body.bodyStatus().orElseThrow().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(node.status().outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(body.status().outcome()).isEqualTo(Outcome.PASSED);
+        assertThat(body.phases()).anySatisfy(phase -> assertThat(phase.phase()).isEqualTo(TaskPhase.CHILDREN));
         assertThat(result.exitCode()).isEqualTo(1);
     }
 
@@ -150,21 +148,20 @@ class SequentialPolicyTest {
     void innerIndependentDoesNotAffectOuter() {
         final AtomicInteger outer = new AtomicInteger();
         final Task definition = Sequential.builder("outer")
-                .sequential(
-                        "inner",
-                        inner -> inner.independent()
-                                .step("a", () -> {
-                                    throw new IllegalStateException("boom");
-                                })
-                                .step("b", () -> {}))
-                .step("outer-next", outer::incrementAndGet)
+                .step(Sequential.builder("inner")
+                        .independent()
+                        .step("a", context -> {
+                            throw new IllegalStateException("boom");
+                        })
+                        .step("b", context -> {}))
+                .step("outer-next", context -> outer.incrementAndGet())
                 .build();
 
         final var result = run(definition);
 
         assertThat(outer).hasValue(0);
-        assertThat(result.root().orElseThrow().children().get(1).status().kind())
-                .isEqualTo(Status.Kind.SKIPPED);
+        assertThat(result.root().orElseThrow().children().get(1).status().outcome())
+                .isEqualTo(Outcome.SKIPPED);
     }
 
     @Test
@@ -172,15 +169,15 @@ class SequentialPolicyTest {
     void skippedIsNotPassing() {
         final Task definition = Sequential.builder("root")
                 .independent()
-                .step("pass", () -> {})
-                .step("skip", () -> {
+                .step("pass", context -> {})
+                .step("skip", context -> {
                     throw SkipException.skip("not applicable");
                 })
                 .build();
 
         final var result = run(definition);
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.SKIPPED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.SKIPPED);
         assertThat(result.exitCode()).isEqualTo(1);
     }
 
@@ -188,13 +185,13 @@ class SequentialPolicyTest {
     @DisplayName("skip and abort map to the configured exit code without rewriting the status")
     void exitPolicyIsSeparateFromStatus() {
         final Task skipped = Sequential.builder("root")
-                .step("skip", () -> {
+                .step("skip", context -> {
                     throw SkipException.skip("not applicable");
                 })
                 .build();
 
         final var defaultRun = run(skipped);
-        assertThat(defaultRun.status().kind()).isEqualTo(Status.Kind.SKIPPED);
+        assertThat(defaultRun.status().outcome()).isEqualTo(Outcome.SKIPPED);
         assertThat(defaultRun.exitCode()).isEqualTo(1);
 
         final var permissive = Runner.builder()
@@ -204,7 +201,7 @@ class SequentialPolicyTest {
                         Configuration.FAILURE_ON_ABORT, "false")))
                 .build()
                 .run(skipped);
-        assertThat(permissive.status().kind()).isEqualTo(Status.Kind.SKIPPED);
+        assertThat(permissive.status().outcome()).isEqualTo(Outcome.SKIPPED);
         assertThat(permissive.exitCode()).isZero();
     }
 
@@ -213,8 +210,8 @@ class SequentialPolicyTest {
     void emptyTaskPasses() {
         final var result = run(Sequential.builder("empty").build());
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(result.diagnostics())
-                .anySatisfy(diagnostic -> assertThat(diagnostic).contains("EMPTY_TASK"));
+                .anySatisfy(diagnostic -> assertThat(diagnostic.toString()).contains("EMPTY_TASK"));
     }
 }

@@ -40,8 +40,7 @@ public final class TooManyParametersFactoryFixture {
      */
     @Paramixel.TaskFactory
     public static TaskBuilder<?> factory(final Configuration first, final Configuration second) {
-        return Sequential.builder(TooManyParametersFactoryFixture.class, "invalid-" + first + second)
-                .step("run");
+        return Sequential.builder("invalid-" + first + second).step("run", TooManyParametersFactoryFixture::run);
     }
 
     /**
@@ -49,8 +48,7 @@ public final class TooManyParametersFactoryFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         DiscoveryFixtures.RECORDED.add("too-many-parameters");
     }
 }

@@ -56,14 +56,16 @@ class TimeoutTest {
         final AtomicInteger afterCalls = new AtomicInteger();
         final Task definition = Sequential.builder("group")
                 .timeout(Duration.ofMillis(100))
-                .step("body", () -> Thread.sleep(5000L), children -> children.step("child", () -> {}))
-                .after(afterCalls::incrementAndGet)
+                .step(Sequential.builder("body")
+                        .step("work", context -> Thread.sleep(5000L))
+                        .step("child", context -> {}))
+                .after("after", context -> afterCalls.incrementAndGet())
                 .build();
 
         final var result = runner(Map.of()).run(definition);
         final var node = result.root().orElseThrow();
 
-        assertThat(node.status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(node.status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(node.timedOut()).isTrue();
         assertThat(afterCalls).hasValue(1);
         assertThat(result.isQuiescent()).isTrue();
@@ -78,7 +80,7 @@ class TimeoutTest {
         final AtomicInteger afterCalls = new AtomicInteger();
         final Task definition = Sequential.builder("instance")
                 .timeout(Duration.ofMillis(100))
-                .step("stuck", () -> {
+                .step("stuck", context -> {
                     stuckStarted.countDown();
                     final var deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2000);
                     while (System.nanoTime() < deadline) {
@@ -89,7 +91,7 @@ class TimeoutTest {
                         }
                     }
                 })
-                .after(afterCalls::incrementAndGet)
+                .after("after", context -> afterCalls.incrementAndGet())
                 .build();
 
         final var result =
@@ -98,9 +100,9 @@ class TimeoutTest {
         assertThat(result.isQuiescent()).isFalse();
         assertThat(result.exitCode()).isEqualTo(1);
         assertThat(afterCalls).hasValue(0);
-        assertThat(result.root().orElseThrow().status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(result.root().orElseThrow().status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(result.diagnostics())
-                .anySatisfy(diagnostic -> assertThat(diagnostic).contains("NON_QUIESCENT"));
+                .anySatisfy(diagnostic -> assertThat(diagnostic.toString()).contains("NON_QUIESCENT"));
     }
 
     @Test
@@ -110,15 +112,14 @@ class TimeoutTest {
         final CountDownLatch block = new CountDownLatch(1);
         final Task definition = Sequential.builder("group")
                 .timeout(Duration.ofMillis(150))
-                .parallel(
-                        "children",
-                        Pool.named("p"),
-                        children -> children.step(Sequential.builder("first")
-                                        .before(created::incrementAndGet)
-                                        .step("hold", () -> block.await(5, TimeUnit.SECONDS)))
-                                .step(Sequential.builder("second")
-                                        .before(created::incrementAndGet)
-                                        .step("quick", () -> {})))
+                .step(Parallel.builder("children")
+                        .pool(Pool.named("p"))
+                        .step(Sequential.builder("first")
+                                .before("before", context -> created.incrementAndGet())
+                                .step("hold", context -> block.await(5, TimeUnit.SECONDS)))
+                        .step(Sequential.builder("second")
+                                .before("before", context -> created.incrementAndGet())
+                                .step("quick", context -> {})))
                 .build();
 
         final var result = Runner.builder()
@@ -130,7 +131,7 @@ class TimeoutTest {
 
         block.countDown();
         assertThat(created).hasValue(1);
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(result.root().orElseThrow().timedOut()).isTrue();
     }
 
@@ -141,16 +142,16 @@ class TimeoutTest {
         final AtomicInteger afterCalls = new AtomicInteger();
         final Task definition = Sequential.builder("instance")
                 .timeout(Duration.ofMillis(100))
-                .before(() -> Thread.sleep(5000L))
-                .step("body", bodyCalls::incrementAndGet)
-                .after(afterCalls::incrementAndGet)
+                .before("before", context -> Thread.sleep(5000L))
+                .step("body", context -> bodyCalls.incrementAndGet())
+                .after("after", context -> afterCalls.incrementAndGet())
                 .build();
 
         final var result = runner(Map.of()).run(definition);
 
         assertThat(bodyCalls).hasValue(0);
         assertThat(afterCalls).hasValue(1);
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(result.isQuiescent()).isTrue();
     }
 
@@ -159,7 +160,7 @@ class TimeoutTest {
     void engineResultCarriesInfrastructureDiagnostics() {
         final Task definition = Sequential.builder("root")
                 .timeout(Duration.ofMillis(80))
-                .step("stuck", () -> {
+                .step("stuck", context -> {
                     final var deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(400);
                     while (System.nanoTime() < deadline) {
                         try {
@@ -179,17 +180,17 @@ class TimeoutTest {
             }
 
             @Override
-            public void warning(final String message) {
-                // Warnings are irrelevant here.
+            public void diagnostic(final Diagnostic diagnostic) {
+                // Diagnostics are irrelevant here.
             }
         };
-        final var plan = new PlanCompiler(configuration, Map.of()).compile(definition);
+        final var plan = new PlanCompiler(configuration, Map.of(), 0L).compile(definition);
 
         final var result = new ExecutionEngine("engine-diagnostics", plan, configuration, publisher).run();
 
         assertThat(result.isQuiescent()).isFalse();
         assertThat(result.diagnostics())
-                .anySatisfy(diagnostic -> assertThat(diagnostic).contains("NON_QUIESCENT"));
+                .anySatisfy(diagnostic -> assertThat(diagnostic.toString()).contains("NON_QUIESCENT"));
         assertThat(result.failures())
                 .anySatisfy(failure -> assertThat(failure.phase()).isEqualTo("NON_QUIESCENT"));
     }
@@ -202,16 +203,17 @@ class TimeoutTest {
         // The blocker blocks until released instead of sleeping for the grace period, so cancellation settles well
         // inside the shutdown grace regardless of host core count or load.
         final CountDownLatch release = new CountDownLatch(1);
-        final Task definition = Parallel.builder("root", Pool.named("p"))
+        final Task definition = Parallel.builder("root")
+                .pool(Pool.named("p"))
                 .step(Sequential.builder("blocker")
-                        .before(created::incrementAndGet)
-                        .step("hold", () -> {
+                        .before("before", context -> created.incrementAndGet())
+                        .step("hold", context -> {
                             started.countDown();
                             release.await(60, TimeUnit.SECONDS);
                         }))
                 .step(Sequential.builder("waiter")
-                        .before(created::incrementAndGet)
-                        .step("quick", () -> {}))
+                        .before("before", context -> created.incrementAndGet())
+                        .step("quick", context -> {}))
                 .build();
 
         final var runner = Runner.builder()
@@ -242,8 +244,8 @@ class TimeoutTest {
         final AtomicInteger afterCompleted = new AtomicInteger();
         final Task definition = Sequential.builder("group")
                 .timeout(Duration.ofMillis(100))
-                .step("body", () -> Thread.sleep(5000L))
-                .after(() -> {
+                .step("body", context -> Thread.sleep(5000L))
+                .after("after", context -> {
                     Thread.sleep(1500L);
                     afterCompleted.incrementAndGet();
                 })
@@ -254,8 +256,9 @@ class TimeoutTest {
         final var node = result.root().orElseThrow();
 
         assertThat(result.isQuiescent()).isTrue();
-        assertThat(result.diagnostics()).noneMatch(diagnostic -> diagnostic.contains("NON_QUIESCENT"));
-        assertThat(node.status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(result.diagnostics())
+                .noneMatch(diagnostic -> diagnostic.toString().contains("NON_QUIESCENT"));
+        assertThat(node.status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(node.timedOut()).isTrue();
         assertThat(afterCompleted).hasValue(1);
     }
@@ -266,12 +269,12 @@ class TimeoutTest {
         final AtomicInteger observed = new AtomicInteger();
         final Task definition = Sequential.builder("group")
                 .timeout(Duration.ofMillis(100))
-                .stepWithContext("spin", (Context context) -> {
+                .step("spin", context -> {
                     // Busy-polls without blocking, so only the cancellation flag can end the loop in time; the safety
                     // deadline keeps a broken flag from leaving a spinning daemon thread behind.
                     final var safetyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                     var spins = 0L;
-                    while (!context.isCanceled()) {
+                    while (context.cancellationReason().isEmpty()) {
                         spins++;
                         if ((spins & 0xFFFFFL) == 0 && System.nanoTime() > safetyDeadline) {
                             return;
@@ -300,14 +303,14 @@ class TimeoutTest {
                 .step(Sequential.builder("fixture")
                         .after(Sequential.builder("cleanup")
                                 .independent()
-                                .step("release", () -> released.incrementAndGet())
-                                .step("count", afterCalls::incrementAndGet))
+                                .step("release", context -> released.incrementAndGet())
+                                .step("count", context -> afterCalls.incrementAndGet()))
                         .step(Sequential.builder("flaky")
                                 .retry(RetryPolicy.builder()
                                         .maxAttempts(3)
                                         .backoff(Backoff.fixed(Duration.ofSeconds(30)))
                                         .build())
-                                .step("attempt", () -> {
+                                .step("attempt", context -> {
                                     firstAttemptFailed.countDown();
                                     throw new IllegalStateException("flaky");
                                 })))
@@ -330,7 +333,7 @@ class TimeoutTest {
         final Task definition = Sequential.builder("root")
                 .step(Sequential.builder("retried")
                         .retry(RetryPolicy.attempts(3))
-                        .step("probe", () -> {
+                        .step("probe", context -> {
                             throw new IllegalStateException("always fails");
                         }))
                 .build();
@@ -342,11 +345,11 @@ class TimeoutTest {
             }
 
             @Override
-            public void warning(final String message) {
-                // Warnings are irrelevant here.
+            public void diagnostic(final Diagnostic diagnostic) {
+                // Diagnostics are irrelevant here.
             }
         };
-        final var plan = new PlanCompiler(configuration, Map.of()).compile(definition);
+        final var plan = new PlanCompiler(configuration, Map.of(), 0L).compile(definition);
         final var engine = new ExecutionEngine("timer-accounting", plan, configuration, publisher);
 
         final var result = engine.run();
@@ -363,7 +366,7 @@ class TimeoutTest {
         final var callbackStarted = new CountDownLatch(1);
         final var definition = Sequential.builder("root")
                 .timeout(Duration.ofMillis(100))
-                .step("wait", () -> {
+                .step("wait", context -> {
                     callbackStarted.countDown();
                     new CountDownLatch(1).await();
                 })
@@ -376,11 +379,11 @@ class TimeoutTest {
             }
 
             @Override
-            public void warning(final String message) {}
+            public void diagnostic(final Diagnostic diagnostic) {}
         };
         final var engine = new ExecutionEngine(
                 "queued-timer",
-                new PlanCompiler(configuration, Map.of()).compile(definition),
+                new PlanCompiler(configuration, Map.of(), 0L).compile(definition),
                 configuration,
                 publisher);
         final var queue = new LinkedBlockingQueue<Object>() {
@@ -419,10 +422,10 @@ class TimeoutTest {
     void cancelingBeforeAnImmediateRetryConsumesItsTimerAccounting() throws Exception {
         final var definition = Sequential.builder("root")
                 .retry(RetryPolicy.attempts(2))
-                .step("fail", () -> {
+                .step("fail", context -> {
                     throw new IllegalStateException("retry me");
                 })
-                .after(() -> {})
+                .after("after", context -> {})
                 .build();
         final var reference = new AtomicReference<ExecutionEngine>();
         final var configuration = Configuration.of(Map.of());
@@ -436,11 +439,11 @@ class TimeoutTest {
             }
 
             @Override
-            public void warning(final String message) {}
+            public void diagnostic(final Diagnostic diagnostic) {}
         };
         final var engine = new ExecutionEngine(
                 "immediate-retry-cancel",
-                new PlanCompiler(configuration, Map.of()).compile(definition),
+                new PlanCompiler(configuration, Map.of(), 0L).compile(definition),
                 configuration,
                 publisher);
         reference.set(engine);
@@ -465,7 +468,7 @@ class TimeoutTest {
                         .maxAttempts(2)
                         .backoff(Backoff.fixed(Duration.ofMillis(600)))
                         .build())
-                .step("attempt", () -> {
+                .step("attempt", context -> {
                     if (attempts.incrementAndGet() == 1) {
                         throw new IllegalStateException("first attempt fails");
                     }
@@ -477,7 +480,7 @@ class TimeoutTest {
 
         assertThat(attempts).hasValue(2);
         assertThat(node.timedOut()).isFalse();
-        assertThat(node.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(node.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(result.timedOutCount()).isZero();
     }
 
@@ -488,12 +491,13 @@ class TimeoutTest {
         final AtomicInteger quickCalls = new AtomicInteger();
         // One worker: the busy step occupies it, so the timed-out task's first job waits in the ready queue and has
         // never started when the timeout and the shutdown grace expire.
-        final Task definition = Parallel.builder("root", Pool.named("p"))
-                .step("busy", () -> Thread.sleep(1500L))
+        final Task definition = Parallel.builder("root")
+                .pool(Pool.named("p"))
+                .step("busy", context -> Thread.sleep(1500L))
                 .step(Sequential.builder("queued")
-                        .before(created::incrementAndGet)
+                        .before("before", context -> created.incrementAndGet())
                         .timeout(Duration.ofMillis(100))
-                        .step("quick", quickCalls::incrementAndGet))
+                        .step("quick", context -> quickCalls.incrementAndGet()))
                 .build();
 
         final var result = Runner.builder()
@@ -510,9 +514,10 @@ class TimeoutTest {
         final var queued = root.children().get(1);
 
         assertThat(result.isQuiescent()).isTrue();
-        assertThat(result.diagnostics()).noneMatch(diagnostic -> diagnostic.contains("NON_QUIESCENT"));
-        assertThat(busy.status().kind()).isEqualTo(Status.Kind.PASSED);
-        assertThat(queued.status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(result.diagnostics())
+                .noneMatch(diagnostic -> diagnostic.toString().contains("NON_QUIESCENT"));
+        assertThat(busy.status().outcome()).isEqualTo(Outcome.PASSED);
+        assertThat(queued.status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(queued.timedOut()).isTrue();
         assertThat(created).as("fixture factory of the timed-out task").hasValue(0);
         assertThat(quickCalls).hasValue(0);

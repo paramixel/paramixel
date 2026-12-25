@@ -16,7 +16,9 @@
 
 package org.paramixel.api.discoveryfixtures;
 
+import org.paramixel.api.Configuration;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Sequential;
 import org.paramixel.api.Task;
@@ -30,7 +32,7 @@ import org.paramixel.api.Task;
  */
 public final class HookFixture {
 
-    private static final String HOOK = "hook";
+    private static final Key<String> HOOK = Key.of("hook", String.class);
 
     private HookFixture() {
         // Intentionally empty
@@ -41,11 +43,12 @@ public final class HookFixture {
      *
      * @return the hook definition
      */
-    @Paramixel.BeforeAll
-    public static Task beforeAll() {
-        return Sequential.builder(HookFixture.class, "beforeAll")
-                .bind(HOOK, "beforeAll")
-                .step("run")
+    @Paramixel.BeforeRun
+    public static Task beforeRun(final Configuration configuration) {
+        DiscoveryFixtures.beforeRunConfiguration = configuration;
+        return Sequential.builder("beforeRun")
+                .bind(HOOK, "beforeRun")
+                .step("run", HookFixture::run)
                 .build();
     }
 
@@ -54,11 +57,12 @@ public final class HookFixture {
      *
      * @return the hook definition
      */
-    @Paramixel.AfterAll
-    public static Task afterAll() {
-        return Sequential.builder(HookFixture.class, "afterAll")
-                .bind(HOOK, "afterAll")
-                .step("run")
+    @Paramixel.AfterRun
+    public static Task afterRun(final Configuration configuration) {
+        DiscoveryFixtures.afterRunConfiguration = configuration;
+        return Sequential.builder("afterRun")
+                .bind(HOOK, "afterRun")
+                .step("run", HookFixture::run)
                 .build();
     }
 
@@ -67,14 +71,14 @@ public final class HookFixture {
      *
      * @return the failing hook definition, or {@code null}
      */
-    @Paramixel.AfterAll
-    public static Task failingAfterAll() {
-        if (!DiscoveryFixtures.failAfterAll) {
+    @Paramixel.AfterRun
+    public static Task failingAfterRun() {
+        if (!DiscoveryFixtures.failAfterRun) {
             return null;
         }
-        return Sequential.builder(HookFixture.class, "failingAfterAll")
-                .bind(HOOK, "failingAfterAll")
-                .step("run")
+        return Sequential.builder("failingAfterRun")
+                .bind(HOOK, "failingAfterRun")
+                .step("run", HookFixture::run)
                 .build();
     }
 
@@ -83,15 +87,14 @@ public final class HookFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
-        final var name = context.require(HOOK, String.class);
+    private static void run(final Context context) {
+        final var name = context.require(HOOK);
         DiscoveryFixtures.RECORDED.add(name);
-        if ("beforeAll".equals(name) && DiscoveryFixtures.failBeforeAll) {
-            throw new IllegalStateException("beforeAll failed");
+        if ("beforeRun".equals(name) && DiscoveryFixtures.failBeforeRun) {
+            throw new IllegalStateException("beforeRun failed");
         }
-        if ("failingAfterAll".equals(name)) {
-            throw new IllegalStateException("afterAll failed");
+        if ("failingAfterRun".equals(name)) {
+            throw new IllegalStateException("afterRun failed");
         }
     }
 }

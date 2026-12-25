@@ -20,7 +20,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Function;
 import org.paramixel.api.Configuration;
 import org.paramixel.api.exception.ConfigurationException;
 
@@ -58,7 +57,7 @@ public final class ConcreteConfiguration implements Configuration {
         if (value == null) {
             return Optional.empty();
         }
-        return Optional.of(Configuration.parseBoolean(value));
+        return Optional.of(ConfigurationSupport.parseBoolean(value));
     }
 
     @Override
@@ -88,21 +87,6 @@ public final class ConcreteConfiguration implements Configuration {
         } catch (NumberFormatException e) {
             throw new ConfigurationException(
                     "Invalid configuration for '" + key + "': expected long but was '" + value + "'", e);
-        }
-    }
-
-    @Override
-    public <T> Optional<T> get(final String key, final Function<String, T> transformer) {
-        Objects.requireNonNull(key, "key is null");
-        Objects.requireNonNull(transformer, "transformer is null");
-        var value = properties.get(key);
-        if (value == null) {
-            return Optional.empty();
-        }
-        try {
-            return Optional.of(transformer.apply(value));
-        } catch (Exception e) {
-            throw new ConfigurationException("Invalid configuration for '" + key + "': " + e.getMessage(), e);
         }
     }
 

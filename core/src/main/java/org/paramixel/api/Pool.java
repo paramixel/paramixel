@@ -37,7 +37,8 @@ import java.util.regex.Pattern;
  * trailing whitespace are rejected at construction time rather than being trimmed. Equal names produce equal values,
  * so two independently constructed references to {@code "environments"} are interchangeable.
  *
- * @see Parallel#builder(String, Pool)
+ * @see Parallel#builder(String)
+ * @see ParallelBuilder#pool(Pool)
  */
 public final class Pool {
 

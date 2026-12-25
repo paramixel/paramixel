@@ -5,51 +5,49 @@ description: The immutable outcome of a run, and the single source of truth for 
 
 # Result
 
-```java
-public final class Result { /* immutable; obtain it from a Runner run */ }
-```
+`Result` is a read-only interface supplied by the framework; obtain it from a `Runner` run.
 
 | Accessor | Meaning |
 | --- | --- |
 | `runId()` | Stable identifier of the run |
-| `status()` | Semantic aggregate status, never rewritten by exit policy |
+| `status()` | Semantic aggregate `Status`, never rewritten by exit policy |
 | `exitCode()` | Process exit code after `failureOnSkip`, `failureOnAbort`, `failIfNoTests`, and infrastructure failures |
 | `isQuiescent()` | `false` when task work may still be running and cleanup was withheld; independent of listener delivery |
+| `startedAt()` / `completedAt()` | `Optional<Instant>` run timestamps |
 | `root()` | `Optional<TaskResult>` root of the immutable tree; empty when nothing executed |
 | `failures()` | Run-level infrastructure failures |
-| `diagnostics()` | Warnings and infrastructure notes |
+| `diagnostics()` | Warnings and infrastructure notes (`Diagnostic`) |
 | `configurationSummary()` | Redacted summary of the effective Paramixel configuration |
-| `startedAt()` / `completedAt()` | `Optional<Instant>` run timestamps |
-| `shuffleSeed()` | `Optional<Long>` discovery shuffle seed, when the runner shuffled discovery |
-| `occurrenceCount()` / `attemptCount()` | Logical occurrences and attempt nodes; status counts sum to `occurrenceCount()` |
-| `passedCount()`, `failedCount()`, `skippedCount()`, `abortedCount()`, `canceledCount()` | Occurrences per final status |
+| `shuffleSeed()` | `Optional<Long>` run shuffle seed used for every shuffled task |
+| `occurrenceCount()` / `attemptCount()` | Logical occurrences and attempt/iteration nodes |
+| `passedCount()`, `failedCount()`, `skippedCount()`, `abortedCount()`, `canceledCount()` | Occurrences per final outcome |
 | `timedOutCount()` | Occurrences whose own timeout expired |
 
 ## TaskResult
 
 ```text
 TaskResult
-  kind (TASK or ATTEMPT), occurrenceId, definitionId, parentOccurrenceId, name, path, tags
+  nodeType (TASK or ATTEMPT), occurrenceId, definitionId, parentOccurrenceId, name, path
   parameters (the node's rendered bind values), slot (CHILD, BEFORE, AFTER)
-  mode, poolName, exclusiveLock, shuffleSeed, executionOrder
-  status, bodyStatus, phases, children, failures, reason, attemptIndex, timedOut
+  tags, pool, isolated, executionOrder
+  status, phases, children, failures, reason, attempt, timedOut
   queuedAt, admittedAt, startedAt, completedAt, wait/execution/finalization durations
 ```
 
 `parameters()` holds the node's plan parameters: the values it declared with `bind`, rendered at build time. They are
 never copied onto descendants, and a value stored at runtime with `Context.put` is not a parameter.
 
-On a discovered factory's root occurrence and its attempts, `tags()` contains builder tags followed by missing
-annotation tags. Other tasks report their builder tags. Tags are available in the result API.
+`tags()` contains the node's builder tags. On a discovered factory's root occurrence and its attempts, `@Paramixel.Tag`
+annotation values are appended after builder tags, skipping duplicates.
 
-`slot()` says whether the node is an ordinary child of its parent or that parent's `before` or `after` subtree. A phase
-subtree is reported under its owner, with its own children beneath it.
+`slot()` says whether the node is an ordinary child of its parent or that parent's `before` or `after` task. The
+`before` and `after` slots are always tasks: a hook in a slot is reported as a leaf occurrence with `Slot.BEFORE` or
+`Slot.AFTER`, and a subtree slot has its own children beneath it.
 
-Two facts are deliberately separate: `status()` is the aggregate including children and finalizers, while
-`bodyStatus()` is the outcome of the task's own body. A passed body cannot conceal a failed subtree.
-
-A retried or repeated occurrence contains `ATTEMPT` children with their own statuses, timings, and failures, so a
-successful retry keeps its historical failures visible while the final aggregate passes.
+`nodeType()` distinguishes a logical task occurrence (`TASK`) from one attempt or iteration of a retried or repeated
+task (`ATTEMPT`). `attempt()` is the 1-based index on an attempt node and zero on a task node. A retried or repeated
+occurrence contains its `ATTEMPT` children with their own statuses, timings, and failures, so a successful retry keeps
+its historical failures visible while the final aggregate passes.
 
 The counters count each **logical occurrence once**: a retried task contributes one passed occurrence and increments
 `attemptCount()`, while the failed steps inside earlier attempts stay visible in the tree as `ATTEMPT` children and are
@@ -57,7 +55,7 @@ not counted as failed occurrences. A passing run therefore reports `failedCount(
 
 ## Statuses
 
-`PASSED`, `FAILED`, `SKIPPED`, `ABORTED`, `CANCELED`. Aggregation is
+`Outcome` values are `PASSED`, `SKIPPED`, `ABORTED`, `CANCELED`, and `FAILED`. Aggregation is
 `FAILED > CANCELED > ABORTED > SKIPPED > PASSED`, so a group with passed and skipped children aggregates to `SKIPPED`
 rather than hiding the partial execution.
 

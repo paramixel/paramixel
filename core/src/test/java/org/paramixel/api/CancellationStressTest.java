@@ -28,7 +28,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.IntStream;
 import nonapi.org.paramixel.compiler.PlanCompiler;
 import nonapi.org.paramixel.execution.EventPublisher;
 import nonapi.org.paramixel.execution.ExecutionEngine;
@@ -37,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.paramixel.api.support.Backoff;
+import org.paramixel.api.support.RepeatPolicy;
 import org.paramixel.api.support.RetryPolicy;
 
 /**
@@ -51,7 +51,7 @@ class CancellationStressTest {
         final var release = new CountDownLatch(1);
         final var definition = Sequential.builder("retried")
                 .retry(RetryPolicy.attempts(2))
-                .step("work", () -> {
+                .step("work", context -> {
                     if (calls.incrementAndGet() == 1) {
                         throw new IllegalStateException("first attempt failed");
                     }
@@ -81,12 +81,12 @@ class CancellationStressTest {
                 assertThat(result.isQuiescent()).isFalse();
                 assertThat(result.attemptCount()).isEqualTo(2);
                 assertThat(attempts)
-                        .extracting(attempt -> attempt.status().kind())
-                        .containsExactly(Status.Kind.FAILED, Status.Kind.CANCELED);
+                        .extracting(attempt -> attempt.status().outcome())
+                        .containsExactly(Outcome.FAILED, Outcome.CANCELED);
                 assertThat(attempts.get(1).completedAt()).isEmpty();
                 assertThat(attempts.get(1).children()).singleElement().satisfies(child -> {
                     assertThat(child.name()).isEqualTo("work");
-                    assertThat(child.status().kind()).isEqualTo(Status.Kind.CANCELED);
+                    assertThat(child.status().outcome()).isEqualTo(Outcome.CANCELED);
                 });
             } finally {
                 release.countDown();
@@ -99,9 +99,9 @@ class CancellationStressTest {
         final var checking = new CountDownLatch(1);
         final var release = new CountDownLatch(1);
         final var definition = Sequential.builder("root")
-                .repeat(
-                        "repeated",
-                        repeat -> repeat.maxIterations(2)
+                .step(Sequential.builder("repeated")
+                        .repeat(RepeatPolicy.builder()
+                                .maxIterations(2)
                                 .until((context, status) -> {
                                     checking.countDown();
                                     try {
@@ -111,7 +111,8 @@ class CancellationStressTest {
                                     }
                                     return false;
                                 })
-                                .step("work", () -> {}))
+                                .build())
+                        .step("work", context -> {}))
                 .build();
 
         try (var runner = runner(1, 5_000)) {
@@ -126,15 +127,15 @@ class CancellationStressTest {
                 final var repeated = result.root().orElseThrow().children().get(0);
 
                 assertThat(result.isQuiescent()).isTrue();
-                assertThat(repeated.status().kind()).isEqualTo(Status.Kind.CANCELED);
+                assertThat(repeated.status().outcome()).isEqualTo(Outcome.CANCELED);
                 assertThat(repeated.reason()).hasValue("runner closed");
                 assertThat(repeated.children()).singleElement().satisfies(attempt -> {
-                    assertThat(attempt.status().kind()).isEqualTo(Status.Kind.CANCELED);
+                    assertThat(attempt.status().outcome()).isEqualTo(Outcome.CANCELED);
                     assertThat(attempt.reason()).hasValue("runner closed");
                     assertThat(attempt.children())
                             .singleElement()
-                            .satisfies(
-                                    child -> assertThat(child.status().kind()).isEqualTo(Status.Kind.PASSED));
+                            .satisfies(child ->
+                                    assertThat(child.status().outcome()).isEqualTo(Outcome.PASSED));
                 });
             } finally {
                 release.countDown();
@@ -149,12 +150,12 @@ class CancellationStressTest {
         final var childCalls = new AtomicInteger();
         final var afterCalls = new AtomicInteger();
         final var definition = Sequential.builder("root")
-                .before(() -> {
+                .before("before", context -> {
                     starting.countDown();
                     release.await();
                 })
-                .step("child", childCalls::incrementAndGet)
-                .after(afterCalls::incrementAndGet)
+                .step("child", context -> childCalls.incrementAndGet())
+                .after("after", context -> afterCalls.incrementAndGet())
                 .build();
 
         try (var runner = runner(1, 5_000)) {
@@ -168,13 +169,14 @@ class CancellationStressTest {
                 final var result = run.get(10, TimeUnit.SECONDS);
 
                 assertThat(result.isQuiescent()).isTrue();
-                assertThat(result.status().kind()).isEqualTo(Status.Kind.CANCELED);
+                assertThat(result.status().outcome()).isEqualTo(Outcome.CANCELED);
                 assertThat(afterCalls).hasValue(1);
                 assertThat(childCalls).hasValue(0);
                 assertThat(result.root().orElseThrow().children())
+                        .filteredOn(child -> child.slot() == TaskResult.Slot.CHILD)
                         .singleElement()
                         .satisfies(child -> {
-                            assertThat(child.status().kind()).isEqualTo(Status.Kind.CANCELED);
+                            assertThat(child.status().outcome()).isEqualTo(Outcome.CANCELED);
                             assertThat(child.reason()).hasValue("runner closed");
                         });
             } finally {
@@ -189,11 +191,11 @@ class CancellationStressTest {
         final var release = new CountDownLatch(1);
         final var afterFailure = new IllegalStateException("after failed");
         final var definition = Sequential.builder("root")
-                .step("work", () -> {
+                .step("work", context -> {
                     bodyStarted.countDown();
                     release.await();
                 })
-                .after(() -> {
+                .after("after", context -> {
                     throw afterFailure;
                 })
                 .build();
@@ -210,19 +212,22 @@ class CancellationStressTest {
                 final var root = result.root().orElseThrow();
 
                 assertThat(result.isQuiescent()).isTrue();
-                assertThat(root.children()).singleElement().satisfies(child -> {
-                    assertThat(child.bodyStatus())
-                            .hasValueSatisfying(
-                                    status -> assertThat(status.isCanceled()).isTrue());
-                });
+                final var work = root.children().stream()
+                        .filter(child -> child.slot() == TaskResult.Slot.CHILD)
+                        .findFirst()
+                        .orElseThrow();
+                assertThat(work.status().outcome()).isEqualTo(Outcome.CANCELED);
                 assertThat(root.phases())
                         .filteredOn(phase -> phase.phase() == TaskPhase.AFTER)
-                        .extracting(phase -> phase.status().kind())
-                        .containsExactly(Status.Kind.FAILED);
-                assertThat(root.failures())
-                        .extracting(failure -> failure.throwable().orElseThrow())
-                        .containsExactly(afterFailure);
-                assertThat(result.status().kind()).isEqualTo(Status.Kind.FAILED);
+                        .extracting(phase -> phase.status().outcome())
+                        .containsExactly(Outcome.FAILED);
+                assertThat(root.children())
+                        .filteredOn(child -> child.slot() == TaskResult.Slot.AFTER)
+                        .singleElement()
+                        .satisfies(after -> assertThat(after.failures())
+                                .extracting(failure -> failure.throwable().orElseThrow())
+                                .containsExactly(afterFailure));
+                assertThat(result.status().outcome()).isEqualTo(Outcome.FAILED);
             } finally {
                 release.countDown();
             }
@@ -238,10 +243,10 @@ class CancellationStressTest {
         final var wakeup = new AtomicReference<Runnable>();
         final var configuration = Configuration.of(Map.of(Configuration.WORKERS, "1"));
         final var definition = Sequential.builder("root")
-                .step("work", () -> {})
+                .step("work", context -> {})
                 .after(Sequential.builder("cleanup")
-                        .before(cleanupCalls::incrementAndGet)
-                        .step("release", cleanupCalls::incrementAndGet))
+                        .before("before", context -> cleanupCalls.incrementAndGet())
+                        .step("release", context -> cleanupCalls.incrementAndGet()))
                 .build();
         final var publisher = new EventPublisher() {
             @Override
@@ -266,13 +271,13 @@ class CancellationStressTest {
             }
 
             @Override
-            public void warning(final String message) {
+            public void diagnostic(final Diagnostic diagnostic) {
                 // Keep pressure active: cancellation and finalization must use the execution reserve.
             }
         };
         final var engine = new ExecutionEngine(
                 "cleanup-backpressure",
-                new PlanCompiler(configuration, Map.of()).compile(definition),
+                new PlanCompiler(configuration, Map.of(), 0L).compile(definition),
                 configuration,
                 publisher);
         engineReference.set(engine);
@@ -283,7 +288,7 @@ class CancellationStressTest {
         try {
             final var result = run.get(5, TimeUnit.SECONDS);
             assertThat(result.isQuiescent()).isTrue();
-            assertThat(result.status().kind()).isEqualTo(cancel ? Status.Kind.CANCELED : Status.Kind.PASSED);
+            assertThat(result.status().outcome()).isEqualTo(cancel ? Outcome.CANCELED : Outcome.PASSED);
             assertThat(cleanupCalls).hasValue(2);
         } finally {
             pressure.set(false);
@@ -312,14 +317,14 @@ class CancellationStressTest {
         // is quiescent regardless of host core count or load.
         final var started = new CountDownLatch(1);
         final var release = new CountDownLatch(1);
-        final Task definition = Parallel.builder("root", Pool.named("p"))
-                .each(
-                        IntStream.range(0, 4).boxed().toList(),
-                        index -> Sequential.builder("child-" + index).step("wait", () -> {
-                            started.countDown();
-                            release.await(60, TimeUnit.SECONDS);
-                        }))
-                .build();
+        final var root = Parallel.builder("root").pool(Pool.named("p"));
+        for (var index = 0; index < 4; index++) {
+            root.step(Sequential.builder("child-" + index).step("wait", context -> {
+                started.countDown();
+                release.await(60, TimeUnit.SECONDS);
+            }));
+        }
+        final Task definition = root.build();
         final var runner = Runner.builder()
                 .listener(Listener.NOOP)
                 .configuration(Configuration.of(Map.of(Configuration.SHUTDOWN_GRACE_MILLIS, "5000")))
@@ -338,7 +343,7 @@ class CancellationStressTest {
         assertThat(thread.isAlive()).isFalse();
         assertThat(results).hasSize(1);
         final var result = results.get(0);
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.CANCELED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.CANCELED);
         assertThat(result.exitCode()).isEqualTo(1);
         assertThat(result.isQuiescent()).isTrue();
         assertThat(result.canceledCount()).isPositive();
@@ -349,7 +354,7 @@ class CancellationStressTest {
     void repeatedCloseIsIdempotent() {
         final var started = new CountDownLatch(1);
         final Task definition = Sequential.builder("root")
-                .step("wait", () -> {
+                .step("wait", context -> {
                     started.countDown();
                     Thread.sleep(5000L);
                 })
@@ -369,7 +374,7 @@ class CancellationStressTest {
         }
 
         assertThat(results).hasSize(1);
-        assertThat(results.get(0).status().kind()).isEqualTo(Status.Kind.CANCELED);
+        assertThat(results.get(0).status().outcome()).isEqualTo(Outcome.CANCELED);
     }
 
     @Test
@@ -377,22 +382,22 @@ class CancellationStressTest {
     void highContentionInterleavings() {
         final AtomicInteger active = new AtomicInteger();
         final AtomicInteger peak = new AtomicInteger();
-        final Task definition = Parallel.builder("root", Pool.named("p"))
-                .each(
-                        IntStream.range(0, 200).boxed().toList(),
-                        index -> Sequential.builder("child-" + index)
-                                .independent()
-                                .step("one", () -> {
-                                    final var current = active.incrementAndGet();
-                                    peak.accumulateAndGet(current, Math::max);
-                                    try {
-                                        Thread.yield();
-                                    } finally {
-                                        active.decrementAndGet();
-                                    }
-                                })
-                                .step("two", () -> {}))
-                .build();
+        final var root = Parallel.builder("root").pool(Pool.named("p"));
+        for (var index = 0; index < 200; index++) {
+            root.step(Sequential.builder("child-" + index)
+                    .independent()
+                    .step("one", context -> {
+                        final var current = active.incrementAndGet();
+                        peak.accumulateAndGet(current, Math::max);
+                        try {
+                            Thread.yield();
+                        } finally {
+                            active.decrementAndGet();
+                        }
+                    })
+                    .step("two", context -> {}));
+        }
+        final Task definition = root.build();
         final var runner = Runner.builder()
                 .listener(Listener.NOOP)
                 .configuration(Configuration.of(Map.of(Configuration.WORKERS, "4")))
@@ -401,7 +406,7 @@ class CancellationStressTest {
 
         for (var iteration = 0; iteration < 10; iteration++) {
             final var result = runner.run(definition);
-            assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+            assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
             assertThat(result.occurrenceCount()).isEqualTo(601);
             assertThat(peak.get()).isBetween(1, 3);
             assertThat(active.get()).isZero();
@@ -416,7 +421,7 @@ class CancellationStressTest {
         final Task definition = Sequential.builder("root")
                 .step(Sequential.builder("retried")
                         .retry(RetryPolicy.attempts(50))
-                        .step("probe", () -> {
+                        .step("probe", context -> {
                             attempts.incrementAndGet();
                             Thread.sleep(5L);
                             throw new IllegalStateException("always fails");
@@ -436,7 +441,7 @@ class CancellationStressTest {
 
         assertThat(results).hasSize(1);
         final var result = results.get(0);
-        assertThat(result.status().kind()).isIn(Status.Kind.CANCELED, Status.Kind.FAILED);
+        assertThat(result.status().outcome()).isIn(Outcome.CANCELED, Outcome.FAILED);
         assertThat(result.exitCode()).isEqualTo(1);
     }
 
@@ -446,24 +451,24 @@ class CancellationStressTest {
         final var afterCalls = new AtomicInteger();
         final var released = new AtomicInteger();
         final var firstAttemptsFailed = new CountDownLatch(2);
-        final Task definition = Parallel.builder("root", Pool.named("p"))
-                .each(
-                        IntStream.range(0, 2).boxed().toList(),
-                        index -> Sequential.builder("fixture-" + index)
-                                .after(Sequential.builder("cleanup")
-                                        .independent()
-                                        .step("release", () -> released.incrementAndGet())
-                                        .step("count", afterCalls::incrementAndGet))
-                                .step(Sequential.builder("flaky")
-                                        .retry(RetryPolicy.builder()
-                                                .maxAttempts(3)
-                                                .backoff(Backoff.fixed(Duration.ofSeconds(30)))
-                                                .build())
-                                        .step("attempt", () -> {
-                                            firstAttemptsFailed.countDown();
-                                            throw new IllegalStateException("flaky");
-                                        })))
-                .build();
+        final var root = Parallel.builder("root").pool(Pool.named("p"));
+        for (var index = 0; index < 2; index++) {
+            root.step(Sequential.builder("fixture-" + index)
+                    .after(Sequential.builder("cleanup")
+                            .independent()
+                            .step("release", context -> released.incrementAndGet())
+                            .step("count", context -> afterCalls.incrementAndGet()))
+                    .step(Sequential.builder("flaky")
+                            .retry(RetryPolicy.builder()
+                                    .maxAttempts(3)
+                                    .backoff(Backoff.fixed(Duration.ofSeconds(30)))
+                                    .build())
+                            .step("attempt", context -> {
+                                firstAttemptsFailed.countDown();
+                                throw new IllegalStateException("flaky");
+                            })));
+        }
+        final Task definition = root.build();
         final var runner = Runner.builder()
                 .listener(Listener.NOOP)
                 .configuration(Configuration.of(Map.of(Configuration.SHUTDOWN_GRACE_MILLIS, "5000")))
@@ -485,7 +490,7 @@ class CancellationStressTest {
         assertThat(thread.isAlive()).isFalse();
         assertThat(results).hasSize(1);
         assertThat(results.get(0).isQuiescent()).isTrue();
-        assertThat(results.get(0).status().kind()).isIn(Status.Kind.CANCELED, Status.Kind.FAILED);
+        assertThat(results.get(0).status().outcome()).isIn(Outcome.CANCELED, Outcome.FAILED);
         assertThat(afterCalls).as("fixture after callbacks").hasValue(2);
         assertThat(released).as("fixture resource releases").hasValue(2);
     }
@@ -501,7 +506,7 @@ class CancellationStressTest {
                                 .maxAttempts(3)
                                 .backoff(Backoff.fixed(Duration.ofSeconds(30)))
                                 .build())
-                        .step("probe", () -> {
+                        .step("probe", context -> {
                             attempts.incrementAndGet();
                             firstAttemptFailed.countDown();
                             throw new IllegalStateException("always fails");
@@ -528,8 +533,8 @@ class CancellationStressTest {
         assertThat(results).hasSize(1);
         final var result = results.get(0);
         assertThat(result.isQuiescent()).isTrue();
-        assertThat(result.root().orElseThrow().children().get(0).status().kind())
-                .isIn(Status.Kind.CANCELED, Status.Kind.FAILED);
+        assertThat(result.root().orElseThrow().children().get(0).status().outcome())
+                .isIn(Outcome.CANCELED, Outcome.FAILED);
         assertThat(result.exitCode()).isEqualTo(1);
     }
 }

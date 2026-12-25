@@ -16,24 +16,24 @@
 
 package org.paramixel.api.support;
 
-import java.time.Duration;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Set;
-import org.paramixel.api.Status;
+import nonapi.org.paramixel.support.Policies;
+import org.paramixel.api.Outcome;
 
 /**
  * An immutable retry policy for a task.
  *
  * <p><strong>Retry is not repeat.</strong> A retry re-attempts the same task only after a non-success outcome that the
  * policy names, up to a finite attempt limit, and never concurrently. A retried task owns its context scope, so each
- * attempt starts with an empty scope: a fixture built in its {@code before} slot is rebuilt, and its {@code after}
- * hooks run before the next attempt begins. Entries inherited from an enclosing scope stay visible, and an ancestor's
+ * attempt starts with an empty scope: a fixture built in its {@code before} task is rebuilt, and its {@code after}
+ * task runs before the next attempt begins. Entries inherited from an enclosing scope stay visible, and an ancestor's
  * scope is never reconstructed.
  *
- * <p>The trigger set defaults to {@link Status.Kind#FAILED} only and may contain only the kinds in
- * {@link #RETRYABLE_KINDS}: {@link Status.Kind#FAILED} and {@link Status.Kind#SKIPPED}. A passing outcome is never
+ * <p>The trigger set defaults to {@link Outcome#FAILED} only and may contain only the outcomes in
+ * {@link Policies#RETRYABLE_OUTCOMES}: {@link Outcome#FAILED} and {@link Outcome#SKIPPED}. A passing outcome is never
  * re-attempted, and run cancellation and assumption aborts are never retried automatically, so a policy can neither
  * turn a pass into a later failure nor silently mask an intentional stop.
  *
@@ -41,21 +41,11 @@ import org.paramixel.api.Status;
  */
 public final class RetryPolicy {
 
-    /** The largest accepted attempt limit; a larger value is rejected as unbounded work. */
-    public static final int MAX_ATTEMPTS = 10_000;
-
-    /**
-     * The only status kinds a retry policy may name as triggers: the non-success outcomes {@code FAILED} and
-     * {@code SKIPPED}. This set is the single definition of a legal trigger for both the builder and plan validation.
-     */
-    public static final Set<Status.Kind> RETRYABLE_KINDS =
-            Collections.unmodifiableSet(EnumSet.of(Status.Kind.FAILED, Status.Kind.SKIPPED));
-
     private final int maxAttempts;
-    private final Set<Status.Kind> retryOn;
+    private final Set<Outcome> retryOn;
     private final Backoff backoff;
 
-    private RetryPolicy(final int maxAttempts, final Set<Status.Kind> retryOn, final Backoff backoff) {
+    private RetryPolicy(final int maxAttempts, final Set<Outcome> retryOn, final Backoff backoff) {
         this.maxAttempts = maxAttempts;
         this.retryOn = Set.copyOf(retryOn);
         this.backoff = backoff;
@@ -65,7 +55,7 @@ public final class RetryPolicy {
      * Returns a policy with the supplied attempt limit, retrying only {@code FAILED} outcomes with no delay.
      *
      * @param maxAttempts the total number of attempts including the first; must be between 1 and
-     *     {@value #MAX_ATTEMPTS}
+     *     {@value Policies#MAX_ATTEMPTS}
      * @return the policy; never {@code null}
      * @throws IllegalArgumentException if {@code maxAttempts} is outside the accepted range
      */
@@ -92,56 +82,21 @@ public final class RetryPolicy {
     }
 
     /**
-     * Returns whether more attempts are permitted after the supplied 1-based attempt.
-     *
-     * @param attempt the 1-based attempt that just finished
-     * @return {@code true} when another attempt is permitted
-     */
-    public boolean permitsAnotherAttempt(final int attempt) {
-        return attempt < maxAttempts;
-    }
-
-    /**
-     * Returns the triggering statuses.
+     * Returns the triggering outcomes.
      *
      * @return the immutable trigger set; never {@code null}
      */
-    public Set<Status.Kind> retryOn() {
+    public Set<Outcome> retryOn() {
         return retryOn;
     }
 
     /**
-     * Returns whether the supplied status kind triggers another attempt.
-     *
-     * @param kind the finished attempt's kind; must not be {@code null}
-     * @return {@code true} when the kind triggers a retry
-     * @throws NullPointerException if {@code kind} is {@code null}
-     */
-    public boolean retries(final Status.Kind kind) {
-        return retryOn.contains(Objects.requireNonNull(kind, "kind is null"));
-    }
-
-    /**
-     * Returns the delay schedule.
+     * Returns the backoff schedule between attempts.
      *
      * @return the schedule; never {@code null}
      */
     public Backoff backoff() {
         return backoff;
-    }
-
-    /**
-     * Returns the delay before the supplied 1-based attempt.
-     *
-     * @param nextAttempt the attempt number about to start; at least two, because the first attempt never waits
-     * @return the delay; never {@code null}
-     * @throws IllegalArgumentException if {@code nextAttempt} is less than two
-     */
-    public Duration delayBefore(final int nextAttempt) {
-        if (nextAttempt < 2) {
-            throw new IllegalArgumentException("nextAttempt must be at least 2: " + nextAttempt);
-        }
-        return backoff.delayFor(nextAttempt - 1);
     }
 
     @Override
@@ -155,8 +110,8 @@ public final class RetryPolicy {
     public static final class Builder {
 
         private int maxAttempts = 1;
-        private final EnumSet<Status.Kind> retryOn = EnumSet.of(Status.Kind.FAILED);
-        private Backoff backoff = Backoff.fixed(Duration.ZERO);
+        private final EnumSet<Outcome> retryOn = EnumSet.of(Outcome.FAILED);
+        private Backoff backoff = Backoff.fixed(java.time.Duration.ZERO);
 
         private Builder() {
             // Intentionally empty
@@ -165,14 +120,15 @@ public final class RetryPolicy {
         /**
          * Sets the total attempt limit.
          *
-         * @param maxAttempts the limit including the first attempt; must be between 1 and {@value #MAX_ATTEMPTS}
+         * @param maxAttempts the limit including the first attempt; must be between 1 and
+         *     {@value Policies#MAX_ATTEMPTS}
          * @return this builder
          * @throws IllegalArgumentException if the limit is outside the accepted range
          */
         public Builder maxAttempts(final int maxAttempts) {
-            if (maxAttempts < 1 || maxAttempts > MAX_ATTEMPTS) {
+            if (maxAttempts < 1 || maxAttempts > Policies.MAX_ATTEMPTS) {
                 throw new IllegalArgumentException(
-                        "maxAttempts must be between 1 and " + MAX_ATTEMPTS + ": " + maxAttempts);
+                        "maxAttempts must be between 1 and " + Policies.MAX_ATTEMPTS + ": " + maxAttempts);
             }
             this.maxAttempts = maxAttempts;
             return this;
@@ -181,21 +137,21 @@ public final class RetryPolicy {
         /**
          * Replaces the trigger set.
          *
-         * @param kinds the status kinds that trigger a retry; must not be {@code null} or empty, and each kind must be
-         *     one of {@link #RETRYABLE_KINDS}
+         * @param outcomes the outcomes that trigger a retry; must not be {@code null} or empty, and each outcome must
+         *     be one of {@link Policies#RETRYABLE_OUTCOMES}
          * @return this builder
-         * @throws NullPointerException if {@code kinds} or an element is {@code null}
-         * @throws IllegalArgumentException if no kind is supplied or a kind is not in {@link #RETRYABLE_KINDS}
+         * @throws NullPointerException if {@code outcomes} or an element is {@code null}
+         * @throws IllegalArgumentException if no outcome is supplied or an outcome is not retryable
          */
-        public Builder retryOn(final Status.Kind... kinds) {
-            Objects.requireNonNull(kinds, "kinds is null");
-            if (kinds.length == 0) {
-                throw new IllegalArgumentException("retryOn requires at least one status kind");
+        public Builder retryOn(final Outcome... outcomes) {
+            Objects.requireNonNull(outcomes, "outcomes is null");
+            if (outcomes.length == 0) {
+                throw new IllegalArgumentException("retryOn requires at least one outcome");
             }
-            var replacement = EnumSet.noneOf(Status.Kind.class);
-            for (Status.Kind kind : kinds) {
-                requireRetryable(kind);
-                replacement.add(kind);
+            var replacement = EnumSet.noneOf(Outcome.class);
+            for (Outcome outcome : outcomes) {
+                requireRetryable(outcome);
+                replacement.add(outcome);
             }
             retryOn.clear();
             retryOn.addAll(replacement);
@@ -203,7 +159,7 @@ public final class RetryPolicy {
         }
 
         /**
-         * Sets the delay schedule.
+         * Sets the backoff schedule.
          *
          * @param backoff the schedule; must not be {@code null}
          * @return this builder
@@ -220,14 +176,14 @@ public final class RetryPolicy {
          * @return the immutable policy; never {@code null}
          */
         public RetryPolicy build() {
-            return new RetryPolicy(maxAttempts, retryOn, backoff);
+            return new RetryPolicy(maxAttempts, Collections.unmodifiableSet(retryOn.clone()), backoff);
         }
 
-        private static void requireRetryable(final Status.Kind kind) {
-            Objects.requireNonNull(kind, "kind is null");
-            if (!RETRYABLE_KINDS.contains(kind)) {
+        private static void requireRetryable(final Outcome outcome) {
+            Objects.requireNonNull(outcome, "outcome is null");
+            if (!Policies.RETRYABLE_OUTCOMES.contains(outcome)) {
                 throw new IllegalArgumentException(
-                        "A retry policy may only retry " + RETRYABLE_KINDS + ", not " + kind);
+                        "A retry policy may only retry " + Policies.RETRYABLE_OUTCOMES + ", not " + outcome);
             }
         }
     }

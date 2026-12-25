@@ -21,11 +21,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
 import org.paramixel.api.Paramixel;
-import org.paramixel.api.Repeat;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
 import org.paramixel.api.Status;
 import org.paramixel.api.Task;
+import org.paramixel.api.support.RepeatPolicy;
 
 /**
  * Demonstrates repetition with an explicit stop predicate.
@@ -35,10 +35,6 @@ import org.paramixel.api.Task;
  * second parameter.
  */
 public class LoopWithPredicateTest {
-
-    private static final String ID_CHECK = "check";
-    private static final String ID_POLLED = "polled";
-    private static final String ID_VALIDATE = "validate";
 
     private static final AtomicInteger pollCount = new AtomicInteger();
 
@@ -60,9 +56,14 @@ public class LoopWithPredicateTest {
     @Paramixel.TaskFactory
     public static Task factory() {
         resetCounts();
-        return Sequential.builder(LoopWithPredicateTest.class, "loop-predicate-example")
-                .step(Repeat.builder("poll").maxIterations(10).until(ID_POLLED).step(ID_CHECK))
-                .step(ID_VALIDATE)
+        return Sequential.builder("loop-predicate-example")
+                .step(Sequential.builder("poll")
+                        .repeat(RepeatPolicy.builder()
+                                .maxIterations(10)
+                                .until(LoopWithPredicateTest::polled)
+                                .build())
+                        .step("check", LoopWithPredicateTest::check))
+                .step("validate", LoopWithPredicateTest::validate)
                 .build();
     }
 
@@ -71,8 +72,7 @@ public class LoopWithPredicateTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_CHECK)
-    public static void check(final Context context) {
+    private static void check(final Context context) {
         pollCount.incrementAndGet();
     }
 
@@ -83,8 +83,7 @@ public class LoopWithPredicateTest {
      * @param status the status of the iteration that just finished
      * @return {@code true} when the loop should stop
      */
-    @Paramixel.Id(ID_POLLED)
-    public static boolean polled(final Context context, final Status status) {
+    private static boolean polled(final Context context, final Status status) {
         return pollCount.get() >= 4;
     }
 
@@ -93,8 +92,7 @@ public class LoopWithPredicateTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_VALIDATE)
-    public static void validate(final Context context) {
+    private static void validate(final Context context) {
         assertThat(pollCount.get()).isEqualTo(4);
     }
 

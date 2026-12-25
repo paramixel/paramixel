@@ -24,17 +24,11 @@ import org.paramixel.api.Task;
 /**
  * Demonstrates run-level before and after hooks.
  *
- * <p>Hooks are ordinary task definitions: {@code BeforeAll} runs before the discovered factories and gates them, and
- * {@code AfterAll} runs after the started run even when a discovered factory failed. Both are discovered globally, not
+ * <p>Hooks are ordinary task definitions: {@code BeforeRun} runs before the discovered factories and gates them, and
+ * {@code AfterRun} runs after the started run even when a discovered factory failed. Both are discovered globally, not
  * by the package selector, because they wrap the whole run.
- *
- * <p>Each hook builds its own anchored definition, so its {@code @Paramixel.Id} methods resolve against this class.
- * The two hooks therefore need distinct identifiers even though both steps print the same kind of line.
  */
 public final class ParamixelHooks {
-
-    private static final String ID_RUN_BEFORE = "run-before";
-    private static final String ID_RUN_AFTER = "run-after";
 
     private ParamixelHooks() {
         // Intentionally empty
@@ -45,10 +39,10 @@ public final class ParamixelHooks {
      *
      * @return the hook definition
      */
-    @Paramixel.BeforeAll
-    public static Task beforeAll() {
-        return Sequential.builder(ParamixelHooks.class, ParamixelHooks.class.getSimpleName() + ".beforeAll")
-                .step(ID_RUN_BEFORE)
+    @Paramixel.BeforeRun
+    public static Task beforeRun() {
+        return Sequential.builder(ParamixelHooks.class.getSimpleName() + ".beforeRun")
+                .step("run-before", ParamixelHooks::runBefore)
                 .build();
     }
 
@@ -57,30 +51,28 @@ public final class ParamixelHooks {
      *
      * @return the hook definition
      */
-    @Paramixel.AfterAll
-    public static Task afterAll() {
-        return Sequential.builder(ParamixelHooks.class, ParamixelHooks.class.getSimpleName() + ".afterAll")
-                .step(ID_RUN_AFTER)
+    @Paramixel.AfterRun
+    public static Task afterRun() {
+        return Sequential.builder(ParamixelHooks.class.getSimpleName() + ".afterRun")
+                .step("run-after", ParamixelHooks::runAfter)
                 .build();
     }
 
     /**
-     * Prints the before-all line.
+     * Prints the before-run line.
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_RUN_BEFORE)
-    public static void runBefore(final Context context) {
-        System.out.println(ParamixelHooks.class.getSimpleName() + ".beforeAll");
+    private static void runBefore(final Context context) {
+        System.out.println(ParamixelHooks.class.getSimpleName() + ".beforeRun");
     }
 
     /**
-     * Prints the after-all line.
+     * Prints the after-run line.
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_RUN_AFTER)
-    public static void runAfter(final Context context) {
-        System.out.println(ParamixelHooks.class.getSimpleName() + ".afterAll");
+    private static void runAfter(final Context context) {
+        System.out.println(ParamixelHooks.class.getSimpleName() + ".afterRun");
     }
 }

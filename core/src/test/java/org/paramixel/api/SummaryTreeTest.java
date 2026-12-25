@@ -47,18 +47,18 @@ class SummaryTreeTest {
     void nestedTreeShape() {
         final var definition = Sequential.builder("root")
                 .step(Sequential.builder("alpha")
-                        .step("a1", () -> {})
-                        .step("a2", () -> {})
+                        .step("a1", context -> {})
+                        .step("a2", context -> {})
                         .build())
-                .step("beta", () -> {})
+                .step("beta", context -> {})
                 .build();
 
         final var tree = tree(definition);
 
         assertThat(tree)
                 .containsExactly(
-                        "root (sequential) PASS (N ms)",
-                        "├─ alpha (sequential) PASS (N ms)",
+                        "root PASS (N ms)",
+                        "├─ alpha PASS (N ms)",
                         "│  ├─ a1 PASS (N ms)",
                         "│  └─ a2 PASS (N ms)",
                         "└─ beta PASS (N ms)");
@@ -68,10 +68,10 @@ class SummaryTreeTest {
     @DisplayName("a node that never ran has no elapsed time")
     void skippedNodeHasNoElapsedTime() {
         final var definition = Sequential.builder("root")
-                .step("fail", () -> {
+                .step("fail", context -> {
                     throw new IllegalStateException("boom");
                 })
-                .step("never", () -> {})
+                .step("never", context -> {})
                 .build();
 
         final var tree = tree(definition);
@@ -86,8 +86,8 @@ class SummaryTreeTest {
     @DisplayName("children begin with branch characters at the left margin")
     void branchesStartAtTheLeftMargin() {
         final var definition = Sequential.builder("root")
-                .step("pass", () -> {})
-                .step(Sequential.builder("nested").step("child", () -> {}).build())
+                .step("pass", context -> {})
+                .step(Sequential.builder("nested").step("child", context -> {}).build())
                 .build();
 
         final var tree = tree(definition);
@@ -103,16 +103,16 @@ class SummaryTreeTest {
     void detailedReportUsesTheSameTree(@TempDir final Path tempDir) throws Exception {
         final var attempts = new AtomicInteger();
         final var definition = Sequential.builder("root")
-                .before(Sequential.builder("setup").step("s1", () -> {}).build())
+                .before(Sequential.builder("setup").step("s1", context -> {}))
                 .step(Sequential.builder("retried")
                         .retry(RetryPolicy.attempts(2))
-                        .step("probe", () -> {
+                        .step("probe", context -> {
                             if (attempts.incrementAndGet() < 2) {
                                 throw new IllegalStateException("not yet");
                             }
                         })
                         .build())
-                .after(Sequential.builder("cleanup").step("c1", () -> {}).build())
+                .after(Sequential.builder("cleanup").step("c1", context -> {}))
                 .build();
 
         final var file = tempDir.resolve("tree.log");
@@ -127,15 +127,15 @@ class SummaryTreeTest {
 
         assertThat(tree)
                 .containsExactly(
-                        "root (sequential) PASS (N ms)",
-                        "├─ setup (sequential) [before] PASS (N ms)",
+                        "root PASS (N ms)",
+                        "├─ setup [before] PASS (N ms)",
                         "│  └─ s1 PASS (N ms)",
-                        "├─ retried (sequential) PASS (N ms) — 2 attempts, 1 failed",
+                        "├─ retried PASS (N ms) — 2 attempts, 1 failed",
                         "│  ├─ attempt 1 of 2 retried FAIL (N ms) — superseded",
                         "│  │  └─ probe FAIL (N ms)",
                         "│  └─ attempt 2 of 2 retried PASS (N ms)",
                         "│     └─ probe PASS (N ms)",
-                        "└─ cleanup (sequential) [after] PASS (N ms)",
+                        "└─ cleanup [after] PASS (N ms)",
                         "   └─ c1 PASS (N ms)");
     }
 

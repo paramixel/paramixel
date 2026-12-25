@@ -55,9 +55,9 @@ public final class LingeringFailingMojoFixture {
      */
     @Paramixel.TaskFactory
     public static Task task() {
-        return Sequential.builder(LingeringFailingMojoFixture.class, "lingering-fail")
-                .step("spawn-lingering-thread")
-                .step("fail")
+        return Sequential.builder("lingering-fail")
+                .step("spawn-lingering-thread", LingeringFailingMojoFixture::spawnLingeringThread)
+                .step("fail", LingeringFailingMojoFixture::fail)
                 .build();
     }
 
@@ -66,8 +66,7 @@ public final class LingeringFailingMojoFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("spawn-lingering-thread")
-    public static void spawnLingeringThread(final Context context) {
+    private static void spawnLingeringThread(final Context context) {
         final var thread = new Thread(
                 () -> {
                     try {
@@ -88,8 +87,7 @@ public final class LingeringFailingMojoFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("fail")
-    public static void fail(final Context context) {
+    private static void fail(final Context context) {
         throw new RuntimeException("boom");
     }
 }

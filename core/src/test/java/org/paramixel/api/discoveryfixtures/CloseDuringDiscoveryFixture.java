@@ -41,8 +41,8 @@ public final class CloseDuringDiscoveryFixture {
         if (hook != null) {
             hook.run();
         }
-        return Sequential.builder(CloseDuringDiscoveryFixture.class, "close-during-discovery")
-                .step("run")
+        return Sequential.builder("close-during-discovery")
+                .step("run", CloseDuringDiscoveryFixture::run)
                 .build();
     }
 
@@ -51,8 +51,7 @@ public final class CloseDuringDiscoveryFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         DiscoveryFixtures.RECORDED.add("close-during-discovery");
     }
 }

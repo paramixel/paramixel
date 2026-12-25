@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
@@ -34,12 +35,7 @@ import org.paramixel.api.Task;
  */
 public class TestLifecycleTest implements AutoCloseable {
 
-    private static final String ID_CREATE = "create";
-    private static final String ID_TEST_ONE = "testOne";
-    private static final String ID_TEST_TWO = "testTwo";
-    private static final String ID_CLOSE = "close";
-
-    private static final String FIXTURE = "fixture";
+    private static final Key<TestLifecycleTest> FIXTURE = Key.of("fixture", TestLifecycleTest.class);
 
     private static final int EXPECTED_TEST_COUNT = 2;
 
@@ -63,11 +59,11 @@ public class TestLifecycleTest implements AutoCloseable {
     public static Task factory() {
         testCount.set(0);
 
-        return Sequential.builder(TestLifecycleTest.class, "TestLifecycleTest")
-                .before(ID_CREATE)
-                .step(ID_TEST_ONE)
-                .step(ID_TEST_TWO)
-                .after(ID_CLOSE)
+        return Sequential.builder("TestLifecycleTest")
+                .before("create", TestLifecycleTest::create)
+                .step("testOne", TestLifecycleTest::runTestOne)
+                .step("testTwo", TestLifecycleTest::runTestTwo)
+                .after("close", TestLifecycleTest::releaseFixture)
                 .build();
     }
 
@@ -76,8 +72,7 @@ public class TestLifecycleTest implements AutoCloseable {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_CREATE)
-    public static void create(final Context context) {
+    private static void create(final Context context) {
         context.put(FIXTURE, new TestLifecycleTest());
     }
 
@@ -100,9 +95,8 @@ public class TestLifecycleTest implements AutoCloseable {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST_ONE)
-    public static void runTestOne(final Context context) {
-        context.require(FIXTURE, TestLifecycleTest.class).testOne();
+    private static void runTestOne(final Context context) {
+        context.require(FIXTURE).testOne();
     }
 
     /**
@@ -110,9 +104,8 @@ public class TestLifecycleTest implements AutoCloseable {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST_TWO)
-    public static void runTestTwo(final Context context) {
-        context.require(FIXTURE, TestLifecycleTest.class).testTwo();
+    private static void runTestTwo(final Context context) {
+        context.require(FIXTURE).testTwo();
     }
 
     /**
@@ -120,9 +113,8 @@ public class TestLifecycleTest implements AutoCloseable {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_CLOSE)
-    public static void releaseFixture(final Context context) {
-        context.find(FIXTURE, TestLifecycleTest.class).ifPresent(TestLifecycleTest::close);
+    private static void releaseFixture(final Context context) {
+        context.find(FIXTURE).ifPresent(TestLifecycleTest::close);
     }
 
     @Override

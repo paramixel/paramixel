@@ -16,7 +16,6 @@
 
 package org.paramixel.api;
 
-import java.util.Optional;
 import nonapi.org.paramixel.reporting.DefaultListeners;
 
 /**
@@ -81,11 +80,11 @@ public interface Listener {
     }
 
     /**
-     * Invoked after the runner finishes discovery.
+     * Invoked after the runner finishes discovery, only when discovery produced a root.
      *
-     * @param root the discovered root definition, or an empty optional when no task is contributed or discovery is canceled
+     * @param root the discovered root definition; never {@code null}
      */
-    default void onDiscoveryCompleted(final Optional<Task> root) {
+    default void onDiscoveryCompleted(final Task root) {
         // Intentionally empty
     }
 
@@ -93,9 +92,9 @@ public interface Listener {
      * Invoked once for a condition that does not fail the run but changes behavior, such as an unknown configuration
      * key or an ignored selector setting.
      *
-     * @param message the warning; never {@code null}
+     * @param diagnostic the diagnostic, with a stable code and warning severity; never {@code null}
      */
-    default void onWarning(final String message) {
+    default void onDiagnostic(final Diagnostic diagnostic) {
         // Intentionally empty
     }
 

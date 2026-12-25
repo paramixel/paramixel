@@ -39,8 +39,7 @@ public final class AmbiguousShapeFactoryFixture {
      */
     @Paramixel.TaskFactory
     public static TaskBuilder<?> factory() {
-        return Sequential.builder(AmbiguousShapeFactoryFixture.class, "no-parameter")
-                .step("run");
+        return Sequential.builder("no-parameter").step("run", AmbiguousShapeFactoryFixture::run);
     }
 
     /**
@@ -51,8 +50,7 @@ public final class AmbiguousShapeFactoryFixture {
      */
     @Paramixel.TaskFactory
     public static TaskBuilder<?> configuredFactory(final Configuration configuration) {
-        return Sequential.builder(AmbiguousShapeFactoryFixture.class, "configured-" + configuration)
-                .step("run");
+        return Sequential.builder("configured-" + configuration).step("run", AmbiguousShapeFactoryFixture::run);
     }
 
     /**
@@ -60,8 +58,7 @@ public final class AmbiguousShapeFactoryFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         DiscoveryFixtures.RECORDED.add("ambiguous");
     }
 }

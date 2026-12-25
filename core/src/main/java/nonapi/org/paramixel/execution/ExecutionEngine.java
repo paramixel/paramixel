@@ -40,19 +40,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import nonapi.org.paramixel.RunFlags;
-import nonapi.org.paramixel.authoring.IdentifiedHook;
 import nonapi.org.paramixel.compiler.CompiledOccurrence;
 import nonapi.org.paramixel.compiler.CompiledPlan;
+import nonapi.org.paramixel.compiler.DiagnosticImpl;
+import nonapi.org.paramixel.support.Policies;
 import nonapi.org.paramixel.support.Throwables;
 import nonapi.org.paramixel.support.UnrecoverableErrors;
 import org.paramixel.api.Configuration;
-import org.paramixel.api.ExecutionMode;
+import org.paramixel.api.Diagnostic;
 import org.paramixel.api.Failure;
-import org.paramixel.api.PhaseHook;
 import org.paramixel.api.PhaseResult;
-import org.paramixel.api.Result;
+import org.paramixel.api.Sequential;
 import org.paramixel.api.Status;
-import org.paramixel.api.TaskEvent;
 import org.paramixel.api.TaskPhase;
 import org.paramixel.api.exception.AbortException;
 import org.paramixel.api.exception.ConfigurationException;
@@ -119,7 +118,7 @@ public final class ExecutionEngine {
     private final Set<Job> started = new HashSet<>();
     private final ResourceLedger<OccurrenceState> pools;
     private final ResourceLedger<OccurrenceState> locks;
-    private final List<String> diagnostics = Collections.synchronizedList(new ArrayList<>());
+    private final List<Diagnostic> diagnostics = Collections.synchronizedList(new ArrayList<>());
     private final List<Failure> runFailures = Collections.synchronizedList(new ArrayList<>());
     private final AtomicInteger pendingTimers = new AtomicInteger();
 
@@ -152,7 +151,13 @@ public final class ExecutionEngine {
             final CompiledPlan plan,
             final Configuration configuration,
             final EventPublisher publisher) {
-        this(runId, plan, configuration, publisher, null, RunFlags.from(configuration));
+        this(
+                runId,
+                plan,
+                configuration,
+                publisher,
+                java.util.concurrent.ThreadLocalRandom.current().nextLong(),
+                RunFlags.from(configuration));
     }
 
     /**
@@ -162,7 +167,7 @@ public final class ExecutionEngine {
      * @param plan the compiled plan; must not be {@code null}
      * @param configuration the effective configuration; must not be {@code null}
      * @param publisher the event publisher; must not be {@code null}
-     * @param discoveryShuffleSeed the discovery shuffle seed to report, or {@code null}
+     * @param shuffleSeed the single run shuffle seed to report
      * @param flags the validated run flags
      * @throws NullPointerException if a required argument is {@code null}
      */
@@ -171,7 +176,7 @@ public final class ExecutionEngine {
             final CompiledPlan plan,
             final Configuration configuration,
             final EventPublisher publisher,
-            final Long discoveryShuffleSeed,
+            final long shuffleSeed,
             final RunFlags flags) {
         this.runId = Objects.requireNonNull(runId, "runId is null");
         this.plan = Objects.requireNonNull(plan, "plan is null");
@@ -182,7 +187,7 @@ public final class ExecutionEngine {
                 positiveSetting(configuration, Configuration.SHUTDOWN_GRACE_MILLIS, DEFAULT_GRACE_MILLIS);
         this.grace = Duration.ofMillis(graceMillis);
         this.failFast = flags.failFast();
-        this.projector = new ResultProjector(runId, configuration, plan.poolCapacities(), discoveryShuffleSeed, flags);
+        this.projector = new ResultProjector(runId, configuration, plan.poolCapacities(), shuffleSeed, flags);
         final var poolCapacities = new LinkedHashMap<String, Integer>();
         poolCapacities.putAll(plan.poolCapacities());
         this.pools =
@@ -272,7 +277,7 @@ public final class ExecutionEngine {
      * @return the result; never {@code null}
      * @throws org.paramixel.api.exception.ParamixelException if the run aborted because of an unrecoverable VM error
      */
-    public Result run() {
+    public ResultImpl run() {
         final var startedAt = Instant.now();
         final var threadCounter = new AtomicInteger();
         final var threadFactory = daemonFactory("paramixel-worker-" + shortId(runId) + "-", threadCounter);
@@ -487,9 +492,7 @@ public final class ExecutionEngine {
         }
         switch (completed.job.kind) {
             case CONDITION -> onCondition(state, outcome);
-            case BEFORE -> onBefore(state, completed.job.index, outcome);
-            case BODY -> onBody(state, outcome);
-            case AFTER -> onAfter(state, completed.job.index, outcome);
+            case HOOK -> onHook(state, outcome);
             case UNTIL -> onUntil(state, outcome);
         }
     }
@@ -500,7 +503,7 @@ public final class ExecutionEngine {
         }
         runCanceled = true;
         runCancellationReason = reason;
-        publisher.warning("Run cancellation requested: " + reason);
+        publisher.diagnostic(DiagnosticImpl.warning("RUN_CANCELED", "Run cancellation requested: " + reason));
         cancelSubtree(root, reason);
         if (root.isTerminal()) {
             finished = true;
@@ -535,9 +538,9 @@ public final class ExecutionEngine {
         }
         if (state.parent != null
                 && state.compiled.slot() == CompiledOccurrence.PhaseSlot.CHILD
-                && state.parent.compiled.mode() == ExecutionMode.PARALLEL
+                && state.parent.compiled.parallel()
                 && !state.admission.permitHeld) {
-            final var pool = state.parent.compiled.poolName();
+            final var pool = state.parent.compiled.poolId();
             if (!pools.tryAcquire(pool)) {
                 state.admission.waiting = true;
                 state.admission.waitingFor = pool;
@@ -547,7 +550,7 @@ public final class ExecutionEngine {
             state.admission.permitHeld = true;
             state.admission.permitName = pool;
         }
-        final var lockName = state.compiled.task().exclusiveLock().orElse(null);
+        final var lockName = state.compiled.task().isolated().orElse(null);
         if (lockName != null && !state.admission.lockHeld) {
             if (!locks.tryAcquire(lockName)) {
                 state.admission.waiting = true;
@@ -561,11 +564,10 @@ public final class ExecutionEngine {
         state.admission.waiting = false;
         state.admission.waitingFor = null;
         state.stage = OccurrenceState.Stage.ADMITTED;
-        state.status = Status.RUNNING;
         state.admittedAt = Instant.now();
         state.admittedNanos = System.nanoTime();
         final var attempt = state.beginAttempt();
-        emit(state, TaskPhase.ADMITTED, Status.RUNNING, attempt.index);
+        emit(state, TaskPhase.ADMITTED, null, attempt.index);
         scheduleTimeout(state);
         startConditionOrBefore(state);
     }
@@ -628,14 +630,14 @@ public final class ExecutionEngine {
             skipNormalWork(state);
             return;
         }
-        final var condition = state.compiled.task().condition().orElse(null);
+        final var condition = state.compiled.task().onlyIf().orElse(null);
         if (condition != null) {
             state.stage = OccurrenceState.Stage.CONDITION;
             submit(
                     state,
                     JobKind.CONDITION,
                     0,
-                    () -> JobOutcome.value(condition.test(new ExecutionContextImpl(this, state, state.attempt.index))));
+                    () -> JobOutcome.value(condition.test(new ExecutionContextImpl(this, state))));
             return;
         }
         startBefore(state);
@@ -645,12 +647,12 @@ public final class ExecutionEngine {
         final var attempt = state.attempt;
         final var status = outcome.error != null
                 ? classify(outcome.error, state)
-                : (Boolean.TRUE.equals(outcome.value) ? Status.PASSED : Status.skipped("condition was false"));
+                : (Boolean.TRUE.equals(outcome.value) ? Status.passed() : Status.skipped("condition was false"));
         attempt.conditionStatus = status;
         if (outcome.error != null) {
             attempt.fail("CONDITION", messageFor(status, outcome.error, state), outcome.error);
         }
-        attempt.phases.add(PhaseResult.of(
+        attempt.phases.add(new PhaseResultImpl(
                 TaskPhase.CONDITION,
                 "condition",
                 status,
@@ -669,64 +671,29 @@ public final class ExecutionEngine {
     }
 
     private void startBefore(final OccurrenceState state) {
-        state.stage = OccurrenceState.Stage.BEFORE;
         final var attempt = state.attempt;
-        final var slot = state.compiled.task().before().orElse(null);
-        if (slot instanceof PhaseHook.Callback hook) {
-            submit(state, JobKind.BEFORE, 0, () -> {
-                hook.callback().execute(new ExecutionContextImpl(this, state, attempt.index));
-                return JobOutcome.ok();
-            });
-            return;
-        }
         if (attempt.beforeChild != null) {
+            state.stage = OccurrenceState.Stage.BEFORE;
             admit(attempt.beforeChild);
             return;
         }
-        startBody(state);
-    }
-
-    private void onBefore(final OccurrenceState state, final int index, final JobOutcome outcome) {
-        final var attempt = state.attempt;
-        final var status = outcome.error == null ? Status.PASSED : classify(outcome.error, state);
-        final var slot = state.compiled.task().before().orElse(null);
-        final var callback = slot instanceof PhaseHook.Callback hook ? hook.callback() : null;
-        final var label = callback == null ? Integer.toString(index) : hookLabel(callback, index);
-        if (outcome.error != null) {
-            attempt.fail("BEFORE[" + label + "]", messageFor(status, outcome.error, state), outcome.error);
-        }
-        attempt.phases.add(PhaseResult.of(
-                TaskPhase.BEFORE,
-                "before[" + label + "]",
-                status,
-                outcome.error == null ? List.of() : List.of(lastFailure(attempt))));
-        emit(state, TaskPhase.BEFORE, status, attempt.index);
-        if (!status.isPassed()) {
-            finishUnstartedChildren(state, "before did not pass");
-            goAfter(state);
-            return;
-        }
-        if (state.isCanceled() && !isFinalizationWork(state)) {
-            skipNormalWork(state);
-            return;
-        }
-        startBody(state);
+        startChildren(state);
     }
 
     /**
-     * Handles the completion of the {@code before} subtree of an occurrence.
+     * Handles the completion of the {@code before} task of an occurrence.
      *
-     * <p>A subtree failure is a {@code before} failure: the node's steps are skipped and its {@code after} slot still
-     * runs. A subtree that went through the {@code skipNormalWork} path — cancellation or timeout — is reported with
-     * its own terminal status and every step stays skipped.
+     * <p>A before failure: the node's steps are skipped and its {@code after} task still runs. A task that went
+     * through the {@code skipNormalWork} path — cancellation or timeout — is reported with its own terminal status and
+     * every step stays skipped.
      *
      * @param parent the owning occurrence
-     * @param child the completed before subtree
+     * @param child the completed before task
      */
     private void onBeforePhaseCompleted(final OccurrenceState parent, final OccurrenceState child) {
         final var attempt = parent.attempt;
         final var status = child.status;
-        attempt.phases.add(PhaseResult.of(TaskPhase.BEFORE, "before[" + child.name + "]", status, List.of()));
+        attempt.phases.add(new PhaseResultImpl(TaskPhase.BEFORE, "before[" + child.name + "]", status, List.of()));
         emit(parent, TaskPhase.BEFORE, status, attempt.index);
         if (!status.isPassed()) {
             finishUnstartedChildren(parent, parent.isCanceled() ? reasonOr(parent, "canceled") : "before did not pass");
@@ -737,40 +704,47 @@ public final class ExecutionEngine {
             skipNormalWork(parent);
             return;
         }
-        startBody(parent);
+        startChildren(parent);
     }
 
-    private void startBody(final OccurrenceState state) {
-        final var body = state.compiled.task().body().orElse(null);
-        if (body == null) {
-            startChildren(state);
+    private void startChildren(final OccurrenceState state) {
+        final var attempt = state.attempt;
+        final var hook = state.compiled.task().hook().orElse(null);
+        if (hook != null) {
+            state.stage = OccurrenceState.Stage.CHILDREN;
+            submit(state, JobKind.HOOK, 0, () -> {
+                hook.run(new ExecutionContextImpl(this, state));
+                return JobOutcome.ok();
+            });
             return;
         }
-        state.stage = OccurrenceState.Stage.BODY;
-        final var attempt = state.attempt;
-        submit(state, JobKind.BODY, 0, () -> {
-            body.execute(new ExecutionContextImpl(this, state, attempt.index));
-            return JobOutcome.ok();
-        });
+        if (attempt.children.isEmpty()) {
+            goAfter(state);
+            return;
+        }
+        state.stage = OccurrenceState.Stage.CHILDREN;
+        if (state.compiled.parallel()) {
+            for (OccurrenceState child : attempt.children) {
+                admit(child);
+            }
+            return;
+        }
+        admit(attempt.children.get(attempt.childCursor));
     }
 
-    private void onBody(final OccurrenceState state, final JobOutcome outcome) {
+    private void onHook(final OccurrenceState state, final JobOutcome outcome) {
         final var attempt = state.attempt;
-        final var status = outcome.error == null ? Status.PASSED : classify(outcome.error, state);
-        final var body = state.compiled.task().body().orElse(null);
-        final var label = body == null ? "body" : "body[" + hookLabel(body, 0) + "]";
-        attempt.bodyStatus = status;
+        final var status = outcome.error == null ? Status.passed() : classify(outcome.error, state);
         if (outcome.error != null) {
-            attempt.fail(
-                    "BODY[" + (body == null ? "0" : hookLabel(body, 0)) + "]",
-                    messageFor(status, outcome.error, state),
-                    outcome.error);
+            attempt.fail("CHILDREN[" + state.name + "]", messageFor(status, outcome.error, state), outcome.error);
         }
-        attempt.phases.add(PhaseResult.of(
-                TaskPhase.BODY, label, status, outcome.error == null ? List.of() : List.of(lastFailure(attempt))));
-        emit(state, TaskPhase.BODY, status, attempt.index);
+        attempt.phases.add(new PhaseResultImpl(
+                TaskPhase.CHILDREN,
+                "hook[" + state.name + "]",
+                status,
+                outcome.error == null ? List.of() : List.of(lastFailure(attempt))));
+        emit(state, TaskPhase.CHILDREN, status, attempt.index);
         if (!status.isPassed()) {
-            finishUnstartedChildren(state, "body " + status.kind());
             goAfter(state);
             return;
         }
@@ -778,23 +752,7 @@ public final class ExecutionEngine {
             skipNormalWork(state);
             return;
         }
-        startChildren(state);
-    }
-
-    private void startChildren(final OccurrenceState state) {
-        final var attempt = state.attempt;
-        if (attempt.children.isEmpty()) {
-            goAfter(state);
-            return;
-        }
-        state.stage = OccurrenceState.Stage.CHILDREN;
-        if (state.compiled.mode() == ExecutionMode.PARALLEL) {
-            for (OccurrenceState child : attempt.children) {
-                admit(child);
-            }
-            return;
-        }
-        admit(attempt.children.get(attempt.childCursor));
+        goAfter(state);
     }
 
     private void onChildCompleted(final OccurrenceState child) {
@@ -818,9 +776,6 @@ public final class ExecutionEngine {
             return;
         }
         final var attempt = parent.attempt;
-        if (!child.status.isPassed()) {
-            parent.status = Status.RUNNING;
-        }
         if (parent.isCanceled() && !isFinalizationWork(parent)) {
             // A canceled parent never admits another child. Children that already started finish their own
             // finalizers, so the children phase completes only once every child is terminal, whichever child
@@ -831,15 +786,15 @@ public final class ExecutionEngine {
             }
             return;
         }
-        if (parent.compiled.mode() == ExecutionMode.PARALLEL) {
+        if (parent.compiled.parallel()) {
             if (attempt.children.stream().allMatch(OccurrenceState::isTerminal)) {
                 completeChildren(parent);
             }
             return;
         }
         attempt.childCursor++;
-        if (!child.status.isPassed() && parent.compiled.task().dependent()) {
-            skipRemaining(parent, "dependency not satisfied: " + child.name + " " + child.status.kind());
+        if (!child.status.isPassed() && isDependent(parent.compiled.task())) {
+            skipRemaining(parent, "dependency not satisfied: " + child.name + " " + child.status.outcome());
             completeChildren(parent);
             return;
         }
@@ -857,7 +812,7 @@ public final class ExecutionEngine {
             statuses.add(child.status);
         }
         final var aggregate = Status.mostSevere(statuses);
-        attempt.phases.add(PhaseResult.of(TaskPhase.CHILDREN, "children", aggregate, List.of()));
+        attempt.phases.add(new PhaseResultImpl(TaskPhase.CHILDREN, "children", aggregate, List.of()));
         emit(parent, TaskPhase.CHILDREN, aggregate, attempt.index);
         goAfter(parent);
     }
@@ -908,36 +863,10 @@ public final class ExecutionEngine {
         state.stage = OccurrenceState.Stage.AFTER;
         attempt.finalizationStartNanos = System.nanoTime();
         state.finalizationStartNanos = attempt.finalizationStartNanos;
-        final var slot = state.compiled.task().after().orElse(null);
-        if (slot instanceof PhaseHook.Callback hook) {
-            submit(state, JobKind.AFTER, 0, () -> {
-                hook.callback().execute(new ExecutionContextImpl(this, state, attempt.index));
-                return JobOutcome.ok();
-            });
-            return;
-        }
         if (attempt.afterChild != null) {
             admit(attempt.afterChild);
             return;
         }
-        finishAttempt(state);
-    }
-
-    private void onAfter(final OccurrenceState state, final int index, final JobOutcome outcome) {
-        final var attempt = state.attempt;
-        final var status = outcome.error == null ? Status.PASSED : classify(outcome.error, state);
-        final var slot = state.compiled.task().after().orElse(null);
-        final var callback = slot instanceof PhaseHook.Callback hook ? hook.callback() : null;
-        final var label = callback == null ? Integer.toString(index) : hookLabel(callback, index);
-        if (outcome.error != null) {
-            attempt.fail("AFTER[" + label + "]", messageFor(status, outcome.error, state), outcome.error);
-        }
-        attempt.phases.add(PhaseResult.of(
-                TaskPhase.AFTER,
-                "after[" + label + "]",
-                status,
-                outcome.error == null ? List.of() : List.of(lastFailure(attempt))));
-        emit(state, TaskPhase.AFTER, status, attempt.index);
         finishAttempt(state);
     }
 
@@ -950,22 +879,9 @@ public final class ExecutionEngine {
     private void onAfterPhaseCompleted(final OccurrenceState parent, final OccurrenceState child) {
         final var attempt = parent.attempt;
         final var status = child.status;
-        attempt.phases.add(PhaseResult.of(TaskPhase.AFTER, "after[" + child.name + "]", status, List.of()));
+        attempt.phases.add(new PhaseResultImpl(TaskPhase.AFTER, "after[" + child.name + "]", status, List.of()));
         emit(parent, TaskPhase.AFTER, status, attempt.index);
         finishAttempt(parent);
-    }
-
-    /**
-     * Returns the label for a resolved hook: its identifier when it has one, otherwise its declaration position.
-     *
-     * <p>A name-bound hook reports {@code before[setUp]}; a programmatic callback keeps {@code before[0]}.
-     *
-     * @param callback the hook; must not be {@code null}
-     * @param index the declaration position
-     * @return the label; never {@code null}
-     */
-    private static String hookLabel(final Object callback, final int index) {
-        return callback instanceof IdentifiedHook hook ? hook.id() : Integer.toString(index);
     }
 
     // --------------------------------------------------------------------------------------------
@@ -983,23 +899,25 @@ public final class ExecutionEngine {
             final var context = contextOf(state);
             final var iteration = attempt.index;
             final var status = attempt.attemptStatus;
-            submit(state, JobKind.UNTIL, 0, () -> JobOutcome.value(repeat.stopsAfter(iteration, status, context)));
+            submit(
+                    state,
+                    JobKind.UNTIL,
+                    0,
+                    () -> JobOutcome.value(Policies.stopsAfter(repeat, iteration, status, context)));
             return;
         }
         concludeAttempt(state, null);
     }
 
     /**
-     * Returns whether {@link RepeatPolicy#stopsAfter} would invoke the user's {@code until} predicate for the attempt.
+     * Returns whether {@link Policies#stopsAfter(RepeatPolicy, int, Status, org.paramixel.api.Context)} would invoke the user's {@code until} predicate for the attempt.
      *
      * @param repeat the repeat policy
      * @param attempt the completed attempt
      * @return {@code true} if evaluating the policy runs user code
      */
     private static boolean consultsUntil(final RepeatPolicy repeat, final OccurrenceState.Attempt attempt) {
-        return repeat.until().isPresent()
-                && attempt.index < repeat.maxIterations()
-                && !(repeat.untilPassed() && attempt.attemptStatus.isPassed());
+        return repeat.until().isPresent() && attempt.index < repeat.maxIterations();
     }
 
     private void onUntil(final OccurrenceState state, final JobOutcome outcome) {
@@ -1037,20 +955,19 @@ public final class ExecutionEngine {
         if (!state.isCanceled() && !state.timedOut) {
             final var repeat = state.compiled.task().repeat().orElse(null);
             if (repeat != null) {
-                // Without an evaluated decision, stopsAfter cannot reach the until predicate (see consultsUntil).
-                final var stops = untilStops != null
-                        ? untilStops
-                        : repeat.stopsAfter(attempt.index, attempt.attemptStatus, contextOf(state));
+                // Without an evaluated decision, no until predicate was consulted (see consultsUntil), so the bound
+                // alone decides.
+                final var stops = untilStops != null ? untilStops : attempt.index >= repeat.maxIterations();
                 if (!stops) {
-                    scheduleNextAttempt(state, repeat.delayBefore(attempt.index + 1));
+                    scheduleNextAttempt(state, Policies.delayBefore(repeat, attempt.index + 1));
                     return;
                 }
             }
             final var retry = state.compiled.task().retry().orElse(null);
             if (retry != null
-                    && retry.retries(attempt.attemptStatus.kind())
-                    && retry.permitsAnotherAttempt(attempt.index)) {
-                scheduleNextAttempt(state, retry.delayBefore(attempt.index + 1));
+                    && Policies.retries(retry, attempt.attemptStatus.outcome())
+                    && Policies.permitsAnotherAttempt(retry, attempt.index)) {
+                scheduleNextAttempt(state, Policies.delayBefore(retry, attempt.index + 1));
                 return;
             }
         }
@@ -1111,10 +1028,6 @@ public final class ExecutionEngine {
         }
         final var repeat = state.compiled.task().repeat().orElse(null);
         if (repeat != null && !state.attemptStatuses.isEmpty()) {
-            if (repeat.untilPassed()) {
-                final var passed = state.attemptStatuses.stream().anyMatch(Status::isPassed);
-                return passed ? Status.PASSED : Status.mostSevere(state.attemptStatuses);
-            }
             if (repeat.until().isEmpty()) {
                 return Status.mostSevere(state.attemptStatuses);
             }
@@ -1128,7 +1041,7 @@ public final class ExecutionEngine {
     }
 
     private Status statusOrCanceled(final OccurrenceState state) {
-        return state.isCanceled() ? Status.canceled(reasonOr(state, "canceled")) : Status.PASSED;
+        return state.isCanceled() ? Status.canceled(reasonOr(state, "canceled")) : Status.passed();
     }
 
     private Status attemptAggregate(final OccurrenceState state) {
@@ -1139,9 +1052,6 @@ public final class ExecutionEngine {
         final var statuses = new ArrayList<Status>();
         for (PhaseResult phase : attempt.phases) {
             statuses.add(phase.status());
-        }
-        if (attempt.bodyStatus != null) {
-            statuses.add(attempt.bodyStatus);
         }
         for (OccurrenceState child : attempt.children) {
             statuses.add(child.status);
@@ -1257,7 +1167,7 @@ public final class ExecutionEngine {
         final var message = "timed out after " + timeout.timeout;
         if (state.attempt != null) {
             state.attempt.fail("TIMEOUT", message, null);
-            state.attempt.phases.add(PhaseResult.of(
+            state.attempt.phases.add(new PhaseResultImpl(
                     TaskPhase.TIMEOUT, "timeout", Status.failed(message), List.of(lastFailure(state.attempt))));
         }
         state.reason = message;
@@ -1420,7 +1330,7 @@ public final class ExecutionEngine {
         // finalizers (AFTER) still run.
         final var withdrawn = new ArrayList<Job>();
         for (Job job : ready) {
-            if (job.state() == state && job.kind().isNormalWork()) {
+            if (job.state() == state) {
                 withdrawn.add(job);
             }
         }
@@ -1511,7 +1421,7 @@ public final class ExecutionEngine {
             }
         }
         switch (state.stage) {
-            case NEW, ADMITTED, CONDITION, BODY -> goAfter(state);
+            case NEW, ADMITTED, CONDITION -> goAfter(state);
             case BEFORE -> {
                 if (!phaseFinalizing) {
                     goAfter(state);
@@ -1648,13 +1558,17 @@ public final class ExecutionEngine {
         inFlight.add(job);
         // Every callback inside an after subtree is finalization, including its conditions, setup and body.
         // It uses the cleanup reserve under reporting pressure and must not be withdrawn on cancellation.
-        (kind.isNormalWork() && !isFinalizationWork(state) ? ready : cleanupReady).add(job);
+        (isFinalizationWork(state) ? cleanupReady : ready).add(job);
+    }
+
+    private static boolean isDependent(final org.paramixel.api.Task task) {
+        return !(task instanceof Sequential sequential && sequential.independent());
     }
 
     private Status classify(final Throwable throwable, final OccurrenceState state) {
         final var unwrapped = Throwables.unwrap(throwable);
         if (unwrapped == null) {
-            return Status.PASSED;
+            return Status.passed();
         }
         UnrecoverableErrors.rethrowIfUnrecoverable(unwrapped);
         if (state.timedOut) {
@@ -1686,7 +1600,7 @@ public final class ExecutionEngine {
 
     private static Failure lastFailure(final OccurrenceState.Attempt attempt) {
         return attempt.failures.isEmpty()
-                ? Failure.of("PHASE", "no failure recorded", null, false)
+                ? new FailureImpl("PHASE", "no failure recorded", null, false)
                 : attempt.failures.get(attempt.failures.size() - 1);
     }
 
@@ -1696,7 +1610,7 @@ public final class ExecutionEngine {
     }
 
     private ExecutionContextImpl contextOf(final OccurrenceState state) {
-        return new ExecutionContextImpl(this, state, Math.max(1, state.attemptCount));
+        return new ExecutionContextImpl(this, state);
     }
 
     // --------------------------------------------------------------------------------------------
@@ -1707,14 +1621,18 @@ public final class ExecutionEngine {
         eventSequence++;
         final var now = Instant.now();
         final var elapsed = elapsedAt(state, phase, now);
-        publisher.publish(TaskEvent.builder()
-                .sequence(eventSequence)
-                .runId(runId)
-                .identity(state.id, state.parent == null ? null : state.parent.id, state.name, state.path)
-                .phase(phase, attempt)
-                .status(status)
-                .timing(now, elapsed)
-                .build());
+        publisher.publish(new TaskEventImpl(
+                eventSequence,
+                runId,
+                state.id,
+                state.parent == null ? null : state.parent.id,
+                state.name,
+                state.path,
+                phase,
+                attempt,
+                status,
+                now,
+                elapsed));
     }
 
     private static Duration elapsedAt(final OccurrenceState state, final TaskPhase phase, final Instant now) {
@@ -1731,8 +1649,8 @@ public final class ExecutionEngine {
     }
 
     private void recordRunFailure(final String phase, final String message, final Throwable throwable) {
-        runFailures.add(Failure.of(phase, message, throwable, runFailures.isEmpty()));
-        diagnostics.add(phase + ": " + message);
+        runFailures.add(new FailureImpl(phase, message, throwable, runFailures.isEmpty()));
+        diagnostics.add(DiagnosticImpl.warning(phase, phase + ": " + message));
     }
 
     private static long nanosSafely(final Duration duration) {
@@ -1760,22 +1678,9 @@ public final class ExecutionEngine {
     // --------------------------------------------------------------------------------------------
 
     private enum JobKind {
-        CONDITION(true),
-        BEFORE(true),
-        BODY(true),
-        AFTER(false),
-
-        UNTIL(true);
-
-        private final boolean normalWork;
-
-        JobKind(final boolean normalWork) {
-            this.normalWork = normalWork;
-        }
-
-        boolean isNormalWork() {
-            return normalWork;
-        }
+        CONDITION,
+        HOOK,
+        UNTIL
     }
 
     @FunctionalInterface

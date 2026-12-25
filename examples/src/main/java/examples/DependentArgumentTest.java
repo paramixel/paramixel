@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
@@ -34,13 +35,8 @@ import org.paramixel.api.Task;
  */
 public class DependentArgumentTest {
 
-    private static final String ID_BEFORE = "before";
-    private static final String ID_TEST = "test";
-    private static final String ID_AFTER = "after";
-    private static final String ID_VALIDATE = "validate";
-
-    private static final String INDEX = "index";
-    private static final String FIXTURE = "fixture";
+    private static final Key<Integer> INDEX = Key.of("index", Integer.class);
+    private static final Key<DependentArgumentTest> FIXTURE = Key.of("fixture", DependentArgumentTest.class);
 
     private static final int ARGUMENT_COUNT = 5;
     private static final int TEST_COUNT_PER_ARGUMENT = 3;
@@ -72,17 +68,17 @@ public class DependentArgumentTest {
     @Paramixel.TaskFactory
     public static Task factory() {
         resetCounts();
-        final var root = Sequential.builder(DependentArgumentTest.class, "DependentArgumentTest");
+        final var root = Sequential.builder("DependentArgumentTest");
         for (var i = 0; i < ARGUMENT_COUNT; i++) {
             root.step(Sequential.builder("string-" + i)
                     .bind(INDEX, i)
-                    .before(ID_BEFORE)
-                    .step(ID_TEST)
-                    .step(ID_TEST)
-                    .step(ID_TEST)
-                    .after(ID_AFTER));
+                    .before("before", DependentArgumentTest::beforeHook)
+                    .step("test", DependentArgumentTest::testHook)
+                    .step("test", DependentArgumentTest::testHook)
+                    .step("test", DependentArgumentTest::testHook)
+                    .after("after", DependentArgumentTest::afterHook));
         }
-        return root.after(ID_VALIDATE).build();
+        return root.after("validate", DependentArgumentTest::validateHook).build();
     }
 
     private DependentArgumentTest(final int argumentIndex) {
@@ -94,9 +90,8 @@ public class DependentArgumentTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_BEFORE)
-    public static void beforeHook(final Context context) {
-        final var fixture = new DependentArgumentTest(context.require(INDEX, Integer.class));
+    private static void beforeHook(final Context context) {
+        final var fixture = new DependentArgumentTest(context.require(INDEX));
         context.put(FIXTURE, fixture);
         fixture.before();
     }
@@ -106,9 +101,8 @@ public class DependentArgumentTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST)
-    public static void testHook(final Context context) {
-        context.require(FIXTURE, DependentArgumentTest.class).test();
+    private static void testHook(final Context context) {
+        context.require(FIXTURE).test();
     }
 
     /**
@@ -116,9 +110,8 @@ public class DependentArgumentTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_AFTER)
-    public static void afterHook(final Context context) {
-        context.find(FIXTURE, DependentArgumentTest.class).ifPresent(DependentArgumentTest::after);
+    private static void afterHook(final Context context) {
+        context.find(FIXTURE).ifPresent(DependentArgumentTest::after);
     }
 
     /**
@@ -126,8 +119,7 @@ public class DependentArgumentTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_VALIDATE)
-    public static void validateHook(final Context context) {
+    private static void validateHook(final Context context) {
         validate();
     }
 

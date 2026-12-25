@@ -34,8 +34,6 @@ import org.paramixel.api.selector.Selector;
  * tag include requires at least one matching tag, so an untagged class never matches a tag include; a tag exclude
  * rejects only when at least one tag matches.
  *
- * <p>{@link #configured()} is a placeholder that {@link #resolve(Configuration)} replaces with the selector
- * described by the {@code paramixel.match.*} keys.
  */
 public final class ConcreteSelector implements Selector {
 
@@ -113,15 +111,6 @@ public final class ConcreteSelector implements Selector {
     }
 
     /**
-     * Returns the deferred sentinel that a runner resolves from configuration.
-     *
-     * @return the configured placeholder selector; never {@code null}
-     */
-    public static ConcreteSelector configured() {
-        return new ConcreteSelector(new Configured());
-    }
-
-    /**
      * Returns the selector described by the {@code paramixel.match.*} configuration keys.
      *
      * @param configuration the configuration to read; must not be {@code null}
@@ -150,38 +139,8 @@ public final class ConcreteSelector implements Selector {
         if (selector instanceof ConcreteSelector concrete) {
             return concrete;
         }
-        throw new IllegalArgumentException("selector must be created with Selector.builder(), Selector.configured() or"
-                + " Selector.fromConfiguration(Configuration)");
-    }
-
-    /**
-     * Returns whether this selector is the unresolved {@link #configured()} sentinel.
-     *
-     * @return {@code true} when this selector needs configuration to be resolved
-     */
-    public boolean isConfiguredPlaceholder() {
-        return root instanceof Configured;
-    }
-
-    /**
-     * Returns whether this selector contains the {@link #configured()} sentinel anywhere in its composition.
-     *
-     * @return {@code true} when a configuration is required to evaluate this selector
-     */
-    public boolean usesConfiguration() {
-        return root.usesConfiguration();
-    }
-
-    /**
-     * Resolves every {@link #configured()} sentinel with the supplied configuration.
-     *
-     * @param configuration the configuration to read; must not be {@code null}
-     * @return a selector with no placeholder; never {@code null}
-     * @throws NullPointerException if {@code configuration} is {@code null}
-     */
-    public ConcreteSelector resolve(final Configuration configuration) {
-        Objects.requireNonNull(configuration, "configuration is null");
-        return usesConfiguration() ? new ConcreteSelector(root.resolve(configuration)) : this;
+        throw new IllegalArgumentException(
+                "selector must be created with Selector.builder() or Selector.fromConfiguration(Configuration)");
     }
 
     /**
@@ -191,7 +150,6 @@ public final class ConcreteSelector implements Selector {
      * @param className the fully qualified class name; must not be {@code null}
      * @param tags the declared tag values; must not be {@code null}
      * @return {@code true} when the candidate is selected
-     * @throws IllegalStateException if the selector still contains a {@link #configured()} sentinel
      */
     public boolean test(final String packageName, final String className, final List<String> tags) {
         return root.test(new Candidate(packageName, className, tags));
@@ -237,10 +195,6 @@ public final class ConcreteSelector implements Selector {
         boolean test(Candidate candidate);
 
         boolean acceptsClass(String packageName, String className);
-
-        boolean usesConfiguration();
-
-        Node resolve(Configuration configuration);
     }
 
     private static final class All implements Node {
@@ -253,45 +207,6 @@ public final class ConcreteSelector implements Selector {
         @Override
         public boolean acceptsClass(final String packageName, final String className) {
             return true;
-        }
-
-        @Override
-        public boolean usesConfiguration() {
-            return false;
-        }
-
-        @Override
-        public Node resolve(final Configuration configuration) {
-            return this;
-        }
-    }
-
-    private static final class Configured implements Node {
-
-        @Override
-        public boolean test(final Candidate candidate) {
-            throw new IllegalStateException("Selector.configured() must be resolved by a Runner before use");
-        }
-
-        @Override
-        public boolean acceptsClass(final String packageName, final String className) {
-            throw new IllegalStateException("Selector.configured() must be resolved by a Runner before use");
-        }
-
-        @Override
-        public boolean usesConfiguration() {
-            return true;
-        }
-
-        @Override
-        public Node resolve(final Configuration configuration) {
-            return new Criteria(
-                    patternInclude(configuration, Configuration.MATCH_PACKAGE_REGEX),
-                    List.of(),
-                    patternInclude(configuration, Configuration.MATCH_CLASS_REGEX),
-                    List.of(),
-                    patternInclude(configuration, Configuration.MATCH_TAG_REGEX),
-                    List.of());
         }
     }
 
@@ -313,16 +228,6 @@ public final class ConcreteSelector implements Selector {
         @Override
         public boolean acceptsClass(final String packageName, final String className) {
             return left.acceptsClass(packageName, className) && right.acceptsClass(packageName, className);
-        }
-
-        @Override
-        public boolean usesConfiguration() {
-            return left.usesConfiguration() || right.usesConfiguration();
-        }
-
-        @Override
-        public Node resolve(final Configuration configuration) {
-            return new And(left.resolve(configuration), right.resolve(configuration));
         }
     }
 
@@ -383,16 +288,6 @@ public final class ConcreteSelector implements Selector {
                 }
             }
             return false;
-        }
-
-        @Override
-        public boolean usesConfiguration() {
-            return false;
-        }
-
-        @Override
-        public Node resolve(final Configuration configuration) {
-            return this;
         }
     }
 }

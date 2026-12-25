@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
@@ -39,11 +40,7 @@ import org.paramixel.api.support.RetryPolicy;
  */
 public class RetryTest {
 
-    private static final String ID_CREATE = "create";
-    private static final String ID_RETRY = "retry";
-    private static final String ID_TEAR_DOWN = "tearDown";
-
-    private static final String FIXTURE = "fixture";
+    private static final Key<RetryTest> FIXTURE = Key.of("fixture", RetryTest.class);
 
     private static final AtomicInteger attempts = new AtomicInteger();
     private static final AtomicInteger instancesCreated = new AtomicInteger();
@@ -71,14 +68,14 @@ public class RetryTest {
         attempts.set(0);
         instancesCreated.set(0);
 
-        return Sequential.builder(RetryTest.class, "retry-example")
+        return Sequential.builder("retry-example")
                 .retry(RetryPolicy.builder()
                         .maxAttempts(3)
                         .backoff(Backoff.linear(Duration.ofMillis(25)))
                         .build())
-                .before(ID_CREATE)
-                .step(ID_RETRY)
-                .after(ID_TEAR_DOWN)
+                .before("create", RetryTest::create)
+                .step("retry", RetryTest::runRetry)
+                .after("tearDown", RetryTest::runTearDown)
                 .build();
     }
 
@@ -102,8 +99,7 @@ public class RetryTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_CREATE)
-    public static void create(final Context context) {
+    private static void create(final Context context) {
         context.put(FIXTURE, new RetryTest());
     }
 
@@ -112,9 +108,8 @@ public class RetryTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_RETRY)
-    public static void runRetry(final Context context) {
-        context.require(FIXTURE, RetryTest.class).retry();
+    private static void runRetry(final Context context) {
+        context.require(FIXTURE).retry();
     }
 
     /**
@@ -122,8 +117,7 @@ public class RetryTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEAR_DOWN)
-    public static void runTearDown(final Context context) {
-        context.find(FIXTURE, RetryTest.class).ifPresent(RetryTest::tearDown);
+    private static void runTearDown(final Context context) {
+        context.find(FIXTURE).ifPresent(RetryTest::tearDown);
     }
 }

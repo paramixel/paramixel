@@ -16,6 +16,7 @@
 
 package examples.altcontainers.kafka;
 
+import static examples.altcontainers.kafka.KafkaTestEnvironment.ENVIRONMENT;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import examples.altcontainers.util.RandomUtil;
@@ -32,12 +33,13 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Parallel;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Pool;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
-import org.paramixel.api.TaskBuilder;
+import org.paramixel.api.Task;
 
 /**
  * Parameterized integration test that starts Kafka containers for each Docker image listed in
@@ -45,18 +47,12 @@ import org.paramixel.api.TaskBuilder;
  *
  * <p>The test is fully static, so the definition is the only state. The environment already exists when the plan is
  * built and is declared with {@code bind}, which also makes it a readable plan parameter in report files. The message
- * only exists once the test runs, so {@code produce} stores it with {@link Context#put(String, Object)} and
- * {@code consume} reads it back by name.
+ * only exists once the test runs, so {@code produce} stores it with {@link Context#put(Key, Object)} and
+ * {@code consume} reads it back by key.
  */
 public final class KafkaTest {
 
-    private static final String ID_SET_UP = "setUp";
-    private static final String ID_PRODUCE = "produce";
-    private static final String ID_CONSUME = "consume";
-    private static final String ID_TEAR_DOWN = "tearDown";
-
-    private static final String ENVIRONMENT = "environment";
-    private static final String MESSAGE = "message";
+    private static final Key<String> MESSAGE = Key.of("message", String.class);
 
     private static final Logger LOGGER = Logger.createLogger(KafkaTest.class);
     private static final String TOPIC = "test";
@@ -85,16 +81,18 @@ public final class KafkaTest {
      * @throws Throwable if environment creation fails
      */
     @Paramixel.TaskFactory
-    public static TaskBuilder<?> factory() throws Throwable {
-        final var root = Parallel.builder(KafkaTest.class, "KafkaTest", Pool.named("environments"));
+    public static Task factory() throws Throwable {
+        final var root = Parallel.builder("KafkaTest").pool(Pool.named("environments"));
         for (final var environment : KafkaTestEnvironment.createTestEnvironments()) {
             root.step(Sequential.builder(environment.name())
-                    .bind(ENVIRONMENT, environment)
-                    .before(ID_SET_UP)
-                    .step(Sequential.builder("tests").step(ID_PRODUCE).step(ID_CONSUME))
-                    .after(ID_TEAR_DOWN));
+                    .bind(environment)
+                    .before("setUp", KafkaTest::setUp)
+                    .step(Sequential.builder("tests")
+                            .step("produce", KafkaTest::produce)
+                            .step("consume", KafkaTest::consume))
+                    .after("tearDown", KafkaTest::tearDown));
         }
-        return root;
+        return root.build();
     }
 
     /**
@@ -103,9 +101,8 @@ public final class KafkaTest {
      * @param context the execution context
      * @throws Throwable if the environment cannot be started
      */
-    @Paramixel.Id(ID_SET_UP)
-    public static void setUp(final Context context) throws Throwable {
-        final var environment = context.require(ENVIRONMENT, KafkaTestEnvironment.class);
+    private static void setUp(final Context context) throws Throwable {
+        final var environment = context.require(ENVIRONMENT);
 
         LOGGER.info("[%s] initialize test environment ...", environment.name());
 
@@ -122,9 +119,8 @@ public final class KafkaTest {
      * @param context the execution context
      * @throws Throwable if producing fails
      */
-    @Paramixel.Id(ID_PRODUCE)
-    public static void produce(final Context context) throws Throwable {
-        final var environment = context.require(ENVIRONMENT, KafkaTestEnvironment.class);
+    private static void produce(final Context context) throws Throwable {
+        final var environment = context.require(ENVIRONMENT);
 
         LOGGER.info("[%s] testing produce() ...", environment.name());
 
@@ -147,10 +143,9 @@ public final class KafkaTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_CONSUME)
-    public static void consume(final Context context) {
-        final var environment = context.require(ENVIRONMENT, KafkaTestEnvironment.class);
-        final var message = context.require(MESSAGE, String.class);
+    private static void consume(final Context context) {
+        final var environment = context.require(ENVIRONMENT);
+        final var message = context.require(MESSAGE);
 
         LOGGER.info("[%s] expected message [%s]", environment.name(), message);
 
@@ -187,9 +182,8 @@ public final class KafkaTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEAR_DOWN)
-    public static void tearDown(final Context context) {
-        final var environment = context.require(ENVIRONMENT, KafkaTestEnvironment.class);
+    private static void tearDown(final Context context) {
+        final var environment = context.require(ENVIRONMENT);
 
         LOGGER.info("[%s] destroy test environment ...", environment.name());
 

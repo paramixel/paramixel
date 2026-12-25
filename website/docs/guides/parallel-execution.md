@@ -1,6 +1,6 @@
 ---
 title: Parallel Execution
-description: Named pools, permit lifetimes, admission order, and honest limits.
+description: Named and anonymous pools, permit lifetimes, admission order, and honest limits.
 ---
 
 # Parallel Execution
@@ -10,9 +10,11 @@ description: Named pools, permit lifetimes, admission order, and honest limits.
 ```java
 private static final Pool ENVIRONMENTS = Pool.named("environments");
 
-final var root = Parallel.builder(MySuite.class, "Compatibility matrix", ENVIRONMENTS);
+final var root = Parallel.builder("Compatibility matrix").pool(ENVIRONMENTS);
 for (final var environment : environments) {
-    root.step(Sequential.builder(environment.name()).bind(ENVIRONMENT, environment).step("check"));
+    root.step(Sequential.builder(environment.name())
+            .bind(ENVIRONMENT, environment)
+            .step("check", MySuite::check));
 }
 Task definition = root.build();
 
@@ -20,8 +22,13 @@ Runner runner = Runner.builder().pool(ENVIRONMENTS, 3).build();
 ```
 
 A `Pool` is a value object: no threads, no global registration, no permits until a run compiles a plan. Capacity
-precedence is `Runner.Builder.pool` → `paramixel.parallelism.<name>` → error for a user pool.
+precedence is `Runner.Builder.pool` → `paramixel.parallelism.<name>` → `paramixel.parallelism`.
 `paramixel.workers` bounds execution threads separately, so a pool capacity does not silently become a thread count.
+
+A `Parallel` with no `pool(...)` gets its own **anonymous pool**, unique to that node. Its capacity is `parallelism(n)`
+if set, otherwise the effective `paramixel.parallelism` value. Anonymous pools never clash with another node's pool, so
+the same-pool nesting rule never fires for them. A named pool is a run-wide budget shared by every node that names it;
+use one exactly when several nodes must share one budget.
 
 ## Capacity is a cap, not a reservation
 
@@ -48,8 +55,8 @@ Two consequences worth planning around:
 
 ## Permit lifetime
 
-Each direct child of a parallel task holds exactly one permit from admission through its `before` slot, body, nested
-groups, and `after` slot. A parent does not consume its own children's permits. Nested groups with a
+Each direct child of a parallel task holds exactly one permit from admission through its `before` task, its children,
+nested groups, and its `after` task. A parent does not consume its own children's permits. Nested groups with a
 different pool acquire additional permits for their own children.
 
 ## Admission order
@@ -63,13 +70,19 @@ is canceled.
 Waiting for a permit, a lock, a backoff delay, or a child group is asynchronous. A parent never occupies a worker while
 waiting for its children, so a one-worker run of a nested tree still completes.
 
+## Shuffling
+
+`shuffle()` opts a task's direct children into shuffled admission. There is no per-task seed: the single run seed comes
+from `Runner.Builder.shuffle(long)` or is generated for the run and reported in `Result.shuffleSeed()`. The same seed
+reproduces the same order for every shuffled task in the run.
+
 ## Deadlock protection
 
-- Nesting the same pool on one ancestry path is rejected at compile time, regardless of configured capacity.
+- Nesting the same named pool on one ancestry path is rejected at compile time, regardless of configured capacity.
 - Provable pool/lock acquisition-order cycles are rejected with both resource names and the offending task path. The
   check follows runtime order: a task takes its parent's pool permit, then its own `isolated` lock at admission, and
-  only then do its children take permits of its own pool. So `Parallel.builder(..., pool).isolated(lock)` on one path and a
-  `pool` child that is `isolated(lock)` on another path form a cycle.
+  only then do its children take permits of its own pool. So a `Parallel` with a named pool whose task is
+  `isolated(lock)` on one path and a child naming that pool under `isolated(lock)` on another path form a cycle.
 - A scheduler that cannot make progress fails the run with a diagnostic instead of hanging.
 
 ## Honest limits

@@ -20,9 +20,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Parallel;
 import org.paramixel.api.Paramixel;
-import org.paramixel.api.Pool;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
 import org.paramixel.api.Task;
@@ -35,17 +35,12 @@ import org.paramixel.api.Task;
  */
 public class ParallelArgumentTest {
 
-    private static final String ID_BEFORE = "before";
-    private static final String ID_TEST = "test";
-    private static final String ID_AFTER = "after";
-    private static final String ID_VALIDATE = "validate";
-
-    private static final String FIXTURE = "fixture";
+    private static final Key<ParallelArgumentTest> FIXTURE = Key.of("fixture", ParallelArgumentTest.class);
 
     private static final int ARGUMENT_COUNT = 5;
     private static final int TEST_COUNT_PER_ARGUMENT = 3;
 
-    /** Matches {@code paramixel.parallelism.methods} in {@code paramixel.properties}. */
+    /** The parallelism configured on the parallel group below. */
     private static final int CONFIGURED_CAPACITY = 4;
 
     private static final AtomicInteger testCount = new AtomicInteger();
@@ -70,17 +65,17 @@ public class ParallelArgumentTest {
     @Paramixel.TaskFactory
     public static Task factory() {
         resetCounts();
-        final var root = Parallel.builder(ParallelArgumentTest.class, "ParallelArgumentTest", Pool.named("methods"));
+        final var root = Parallel.builder("ParallelArgumentTest").parallelism(CONFIGURED_CAPACITY);
         for (var i = 0; i < ARGUMENT_COUNT; i++) {
             final var value = "string-" + i;
             root.step(Sequential.builder(value)
-                    .before(ID_BEFORE)
-                    .step(ID_TEST)
-                    .step(ID_TEST)
-                    .step(ID_TEST)
-                    .after(ID_AFTER));
+                    .before("before", ParallelArgumentTest::beforeHook)
+                    .step("test", ParallelArgumentTest::testHook)
+                    .step("test", ParallelArgumentTest::testHook)
+                    .step("test", ParallelArgumentTest::testHook)
+                    .after("after", ParallelArgumentTest::afterHook));
         }
-        return root.after(ID_VALIDATE).build();
+        return root.after("validate", ParallelArgumentTest::validateHook).build();
     }
 
     /**
@@ -95,8 +90,7 @@ public class ParallelArgumentTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_BEFORE)
-    public static void beforeHook(final Context context) {
+    private static void beforeHook(final Context context) {
         final var fixture = new ParallelArgumentTest();
         context.put(FIXTURE, fixture);
         fixture.before();
@@ -107,9 +101,8 @@ public class ParallelArgumentTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST)
-    public static void testHook(final Context context) throws InterruptedException {
-        context.require(FIXTURE, ParallelArgumentTest.class).test();
+    private static void testHook(final Context context) throws InterruptedException {
+        context.require(FIXTURE).test();
     }
 
     /**
@@ -117,9 +110,8 @@ public class ParallelArgumentTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_AFTER)
-    public static void afterHook(final Context context) {
-        context.find(FIXTURE, ParallelArgumentTest.class).ifPresent(ParallelArgumentTest::after);
+    private static void afterHook(final Context context) {
+        context.find(FIXTURE).ifPresent(ParallelArgumentTest::after);
     }
 
     /**
@@ -127,8 +119,7 @@ public class ParallelArgumentTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_VALIDATE)
-    public static void validateHook(final Context context) {
+    private static void validateHook(final Context context) {
         validate();
     }
 

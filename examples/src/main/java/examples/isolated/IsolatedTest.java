@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Parallel;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Pool;
@@ -41,12 +42,7 @@ import org.paramixel.api.Task;
  */
 public class IsolatedTest {
 
-    private static final String ID_SET_UP = "setUp";
-    private static final String ID_RUN = "run";
-    private static final String ID_TEAR_DOWN = "tearDown";
-    private static final String ID_PEAK = "peak";
-
-    private static final String FIXTURE = "fixture";
+    private static final Key<Scenario> FIXTURE = Key.of("fixture", Scenario.class);
 
     private static final AtomicInteger insideLock = new AtomicInteger();
     private static final AtomicInteger peakInsideLock = new AtomicInteger();
@@ -70,28 +66,31 @@ public class IsolatedTest {
         insideLock.set(0);
         peakInsideLock.set(0);
 
-        final var groupOne = Parallel.builder("group-1-tests", Pool.named("group-tests"));
+        final var groupOne = Parallel.builder("group-1-tests").pool(Pool.named("group-tests"));
         for (final var name : List.of("test-1a", "test-1b")) {
             groupOne.step(scenario(name));
         }
-        final var groupTwo = Parallel.builder("group-2-tests", Pool.named("group-tests"));
+        final var groupTwo = Parallel.builder("group-2-tests").pool(Pool.named("group-tests"));
         for (final var name : List.of("test-2a", "test-2b")) {
             groupTwo.step(scenario(name));
         }
 
-        return Parallel.builder(IsolatedTest.class, "IsolatedTest", Pool.named("groups"))
+        return Parallel.builder("IsolatedTest")
                 .step(Sequential.builder("serialized-group-1")
                         .isolated("db-lock")
                         .step(groupOne))
                 .step(Sequential.builder("serialized-group-2")
                         .isolated("db-lock")
                         .step(groupTwo))
-                .after(ID_PEAK)
+                .after("peak", IsolatedTest::peak)
                 .build();
     }
 
     private static SequentialBuilder scenario(final String name) {
-        return Sequential.builder(name).before(ID_SET_UP).step(ID_RUN).after(ID_TEAR_DOWN);
+        return Sequential.builder(name)
+                .before("setUp", IsolatedTest::setUp)
+                .step("run", IsolatedTest::run)
+                .after("tearDown", IsolatedTest::tearDown);
     }
 
     /**
@@ -99,8 +98,7 @@ public class IsolatedTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_SET_UP)
-    public static void setUp(final Context context) {
+    private static void setUp(final Context context) {
         final var scenario = new Scenario();
         context.put(FIXTURE, scenario);
         scenario.setUp();
@@ -112,9 +110,8 @@ public class IsolatedTest {
      * @param context the execution context
      * @throws InterruptedException if the callback is interrupted
      */
-    @Paramixel.Id(ID_RUN)
-    public static void run(final Context context) throws InterruptedException {
-        context.require(FIXTURE, Scenario.class).run();
+    private static void run(final Context context) throws InterruptedException {
+        context.require(FIXTURE).run();
     }
 
     /**
@@ -122,9 +119,8 @@ public class IsolatedTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEAR_DOWN)
-    public static void tearDown(final Context context) {
-        context.find(FIXTURE, Scenario.class).ifPresent(Scenario::tearDown);
+    private static void tearDown(final Context context) {
+        context.find(FIXTURE).ifPresent(Scenario::tearDown);
     }
 
     /**
@@ -132,8 +128,7 @@ public class IsolatedTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_PEAK)
-    public static void peak(final Context context) {
+    private static void peak(final Context context) {
         assertThat(peakInsideLock.get()).isPositive();
     }
 

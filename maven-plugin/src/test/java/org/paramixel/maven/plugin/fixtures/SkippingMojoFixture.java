@@ -37,8 +37,8 @@ public final class SkippingMojoFixture {
      */
     @Paramixel.TaskFactory
     public static Task task() {
-        return Sequential.builder(SkippingMojoFixture.class, "mojo-skip")
-                .step("skip")
+        return Sequential.builder("mojo-skip")
+                .step("skip", SkippingMojoFixture::skip)
                 .build();
     }
 
@@ -47,8 +47,7 @@ public final class SkippingMojoFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("skip")
-    public static void skip(final Context context) {
-        throw new SkipException("skip requested");
+    private static void skip(final Context context) {
+        throw SkipException.skip("skip requested");
     }
 }

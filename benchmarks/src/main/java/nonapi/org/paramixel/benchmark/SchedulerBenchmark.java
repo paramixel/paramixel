@@ -116,10 +116,9 @@ public class SchedulerBenchmark {
         @Setup(Level.Trial)
         public void setup() {
             runner = SchedulerBenchmark.runner(parallelism);
-            final var builder = Parallel.builder(BenchmarkTree.class, "root", Pool.named("bench"));
+            final var builder = Parallel.builder("root").pool(Pool.named("bench"));
             for (var i = 0; i < childCount; i++) {
-                final long sleepMillis = i % 4 == 0 ? 5L : 1L;
-                builder.step(BenchmarkTree.ID_SLEEP);
+                builder.step("sleep", BenchmarkTree::sleep);
             }
             root = builder.build();
         }
@@ -143,9 +142,9 @@ public class SchedulerBenchmark {
         @Setup(Level.Trial)
         public void setup() {
             runner = SchedulerBenchmark.runner(parallelism);
-            final var builder = Parallel.builder(BenchmarkTree.class, "root", Pool.named("bench"));
+            final var builder = Parallel.builder("root").pool(Pool.named("bench"));
             for (var i = 0; i < childCount; i++) {
-                builder.step(BenchmarkTree.ID_SLEEP);
+                builder.step("sleep", BenchmarkTree::sleep);
             }
             root = builder.build();
         }
@@ -166,9 +165,9 @@ public class SchedulerBenchmark {
         @Setup(Level.Trial)
         public void setup() {
             runner = SchedulerBenchmark.runner(8);
-            final var builder = Parallel.builder(BenchmarkTree.class, "root", Pool.named("bench"));
+            final var builder = Parallel.builder("root").pool(Pool.named("bench"));
             for (var i = 0; i < childCount; i++) {
-                builder.step(BenchmarkTree.ID_NOOP);
+                builder.step("noop", BenchmarkTree::noop);
             }
             root = builder.build();
         }

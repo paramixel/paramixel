@@ -21,26 +21,25 @@ import java.util.Objects;
 import java.util.Optional;
 import org.paramixel.api.Configuration;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.exception.ContextException;
 
 /**
- * The read-only {@link Context} view handed to user callbacks.
+ * The {@link Context} view handed to user hooks.
  *
- * <p>A context is bound to one occurrence and one attempt. It exposes identity, cancellation state, the nearest lexical
- * primary instance, and keyed resources; it never exposes a mutable execution handle.
+ * <p>A context is bound to one occurrence and one attempt. It exposes identity, cancellation state, and typed entries;
+ * it never exposes a mutable execution handle.
  */
 final class ExecutionContextImpl implements Context {
 
     private final ExecutionEngine engine;
     private final OccurrenceState state;
-    private final int attempt;
     private final OccurrenceState.Attempt writerAttempt;
     private final OccurrenceState.Attempt scope;
 
-    ExecutionContextImpl(final ExecutionEngine engine, final OccurrenceState state, final int attempt) {
+    ExecutionContextImpl(final ExecutionEngine engine, final OccurrenceState state) {
         this.engine = Objects.requireNonNull(engine, "engine is null");
         this.state = Objects.requireNonNull(state, "state is null");
-        this.attempt = attempt;
         this.writerAttempt = state.attempt;
         this.scope = state.scopeAttempt();
     }
@@ -76,18 +75,8 @@ final class ExecutionContextImpl implements Context {
     }
 
     @Override
-    public int attempt() {
-        return attempt;
-    }
-
-    @Override
     public List<String> tags() {
         return state.compiled.tags();
-    }
-
-    @Override
-    public boolean isCanceled() {
-        return state.isCanceled();
     }
 
     @Override
@@ -96,51 +85,74 @@ final class ExecutionContextImpl implements Context {
     }
 
     @Override
-    public void put(final String name, final Object value) {
-        Objects.requireNonNull(name, "name is null");
-        Objects.requireNonNull(value, "value is null");
-        if (name.isBlank()) {
-            throw new IllegalArgumentException("Context entry name is blank");
-        }
-        final var target = writableScope();
-        if (target != null) {
-            target.context.put(name, value);
-        }
-    }
-
-    @Override
-    public void remove(final String name) {
-        Objects.requireNonNull(name, "name is null");
-        final var target = writableScope();
-        if (target != null) {
-            target.context.remove(name);
-        }
-    }
-
-    @Override
-    public <T> T require(final String name, final Class<T> type) {
-        Objects.requireNonNull(name, "name is null");
-        Objects.requireNonNull(type, "type is null");
-        final var value = state.findContextEntry(name);
-        if (value == null) {
-            throw new ContextException(name, state.path, "No context entry named \"" + name + "\" at " + state.path);
-        }
-        if (!type.isInstance(value)) {
+    public <T> T require(final Key<T> key) {
+        Objects.requireNonNull(key, "key is null");
+        final var entry = state.findEntry(key.name());
+        if (entry == null) {
             throw new ContextException(
-                    name,
-                    state.path,
-                    "Context entry \"" + name + "\" at " + state.path + " holds "
-                            + value.getClass().getName() + " but " + type.getName() + " was requested");
+                    key.name(), state.path, "No context entry named \"" + key.name() + "\" at " + state.path);
         }
-        return type.cast(value);
+        requireType(key, entry);
+        return key.type().cast(entry.value());
     }
 
     @Override
-    public <T> Optional<T> find(final String name, final Class<T> type) {
-        Objects.requireNonNull(name, "name is null");
-        Objects.requireNonNull(type, "type is null");
-        final var value = state.findContextEntry(name);
-        return type.isInstance(value) ? Optional.of(type.cast(value)) : Optional.empty();
+    public <T> Optional<T> find(final Key<T> key) {
+        Objects.requireNonNull(key, "key is null");
+        final var entry = state.findEntry(key.name());
+        if (entry == null) {
+            return Optional.empty();
+        }
+        requireType(key, entry);
+        return Optional.of(key.type().cast(entry.value()));
+    }
+
+    @Override
+    public <T> void put(final Key<T> key, final T value) {
+        Objects.requireNonNull(key, "key is null");
+        Objects.requireNonNull(value, "value is null");
+        if (state.isBoundName(key.name())) {
+            throw new ContextException(
+                    key.name(),
+                    state.path,
+                    "Context entry \"" + key.name() + "\" at " + state.path
+                            + " is bound by bind(...) and cannot be overwritten by put(...)");
+        }
+        final var target = writableScope();
+        if (target != null) {
+            final var existing = target.context.get(key.name());
+            if (existing != null) {
+                requireType(key, existing);
+            }
+            target.context.put(key.name(), new OccurrenceState.Entry(key, value));
+        }
+    }
+
+    @Override
+    public void remove(final Key<?> key) {
+        Objects.requireNonNull(key, "key is null");
+        if (state.isBoundName(key.name())) {
+            throw new ContextException(
+                    key.name(),
+                    state.path,
+                    "Context entry \"" + key.name() + "\" at " + state.path
+                            + " is bound by bind(...) and cannot be removed");
+        }
+        final var target = writableScope();
+        if (target != null) {
+            target.context.remove(key.name());
+        }
+    }
+
+    private void requireType(final Key<?> key, final OccurrenceState.Entry entry) {
+        if (!entry.key().type().equals(key.type())) {
+            throw new ContextException(
+                    key.name(),
+                    state.path,
+                    "Context entry \"" + key.name() + "\" at " + state.path + " holds "
+                            + entry.key().type().getName() + " but "
+                            + key.type().getName() + " was requested");
+        }
     }
 
     /**
@@ -148,7 +160,7 @@ final class ExecutionContextImpl implements Context {
      *
      * <p>A write is discarded when the writer's own attempt has been superseded (a timeout, a cancellation, or a hook
      * that ignored interruption), when the scope owner has moved on to another attempt, or when the scope was already
-     * closed and cleared. Without this, an abandoned callback could contaminate the next attempt.
+     * closed and cleared. Without this, an abandoned hook could contaminate the next attempt.
      *
      * @return the writable attempt, or {@code null}
      */

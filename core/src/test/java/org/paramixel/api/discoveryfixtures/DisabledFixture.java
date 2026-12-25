@@ -38,7 +38,7 @@ public final class DisabledFixture {
     @Paramixel.Disabled("disabled for discovery tests")
     @Paramixel.TaskFactory
     public static Task factory() {
-        return Sequential.builder(DisabledFixture.class, "disabled").step("run").build();
+        return Sequential.builder("disabled").step("run", DisabledFixture::run).build();
     }
 
     /**
@@ -46,8 +46,7 @@ public final class DisabledFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         throw new IllegalStateException("disabled factory was invoked");
     }
 }

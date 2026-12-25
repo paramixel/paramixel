@@ -19,8 +19,8 @@ package nonapi.org.paramixel.reporting;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import org.paramixel.api.Configuration;
+import org.paramixel.api.Diagnostic;
 import org.paramixel.api.Listener;
 import org.paramixel.api.Result;
 import org.paramixel.api.Task;
@@ -55,16 +55,16 @@ final class CompositeListener implements Listener {
     }
 
     @Override
-    public void onDiscoveryCompleted(final Optional<Task> root) {
+    public void onDiscoveryCompleted(final Task root) {
         for (Listener listener : listeners) {
             listener.onDiscoveryCompleted(root);
         }
     }
 
     @Override
-    public void onWarning(final String message) {
+    public void onDiagnostic(final Diagnostic diagnostic) {
         for (Listener listener : listeners) {
-            listener.onWarning(message);
+            listener.onDiagnostic(diagnostic);
         }
     }
 

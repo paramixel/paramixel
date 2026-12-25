@@ -43,8 +43,7 @@ public final class ShapeMismatchSubFixture extends ShapeMismatchBaseFixture {
      */
     @Paramixel.TaskFactory
     public static TaskBuilder<?> factory(final Configuration configuration) {
-        return Sequential.builder(ShapeMismatchSubFixture.class, "sub-" + configuration)
-                .step("run");
+        return Sequential.builder("sub-" + configuration).step("run", ShapeMismatchSubFixture::run);
     }
 
     /**
@@ -52,8 +51,7 @@ public final class ShapeMismatchSubFixture extends ShapeMismatchBaseFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         DiscoveryFixtures.RECORDED.add("sub-shape");
     }
 }

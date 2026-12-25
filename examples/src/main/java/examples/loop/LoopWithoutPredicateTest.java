@@ -21,10 +21,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
 import org.paramixel.api.Paramixel;
-import org.paramixel.api.Repeat;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
 import org.paramixel.api.Task;
+import org.paramixel.api.support.RepeatPolicy;
 
 /**
  * Demonstrates bounded repetition: each subtree runs exactly the configured number of iterations.
@@ -33,10 +33,6 @@ import org.paramixel.api.Task;
  * the result tree. A repeated task owns its context scope, so each iteration starts with an empty scope.
  */
 public class LoopWithoutPredicateTest {
-
-    private static final String ID_STEP_DEPENDENT = "step-dependent";
-    private static final String ID_STEP_INDEPENDENT = "step-independent";
-    private static final String ID_VALIDATE = "validate";
 
     private static final AtomicInteger dependentCount = new AtomicInteger();
     private static final AtomicInteger independentCount = new AtomicInteger();
@@ -59,30 +55,32 @@ public class LoopWithoutPredicateTest {
     @Paramixel.TaskFactory
     public static Task factory() {
         resetCounts();
-        return Sequential.builder(LoopWithoutPredicateTest.class, "loop-example")
-                .step(Repeat.builder("dependent-loop").maxIterations(3).step(ID_STEP_DEPENDENT))
-                .step(Repeat.builder("independent-loop").maxIterations(3).step(ID_STEP_INDEPENDENT))
-                .step(ID_VALIDATE)
+        return Sequential.builder("loop-example")
+                .step(Sequential.builder("loop-a")
+                        .repeat(RepeatPolicy.times(3))
+                        .step("step-dependent", LoopWithoutPredicateTest::stepDependent))
+                .step(Sequential.builder("loop-b")
+                        .repeat(RepeatPolicy.times(3))
+                        .step("step-independent", LoopWithoutPredicateTest::stepIndependent))
+                .step("validate", LoopWithoutPredicateTest::validate)
                 .build();
     }
 
     /**
-     * Counts one iteration of the dependent loop.
+     * Counts one iteration of the first loop.
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_STEP_DEPENDENT)
-    public static void stepDependent(final Context context) {
+    private static void stepDependent(final Context context) {
         dependentCount.incrementAndGet();
     }
 
     /**
-     * Counts one iteration of the independent loop.
+     * Counts one iteration of the second loop.
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_STEP_INDEPENDENT)
-    public static void stepIndependent(final Context context) {
+    private static void stepIndependent(final Context context) {
         independentCount.incrementAndGet();
     }
 
@@ -91,8 +89,7 @@ public class LoopWithoutPredicateTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_VALIDATE)
-    public static void validate(final Context context) {
+    private static void validate(final Context context) {
         assertThat(dependentCount.get()).isEqualTo(3);
         assertThat(independentCount.get()).isEqualTo(3);
     }

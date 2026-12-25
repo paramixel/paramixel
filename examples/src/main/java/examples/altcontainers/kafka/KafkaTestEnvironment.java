@@ -34,6 +34,9 @@ import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.common.errors.TopicExistsException;
+import org.paramixel.api.Binder;
+import org.paramixel.api.Bindings;
+import org.paramixel.api.Key;
 
 /**
  * Manages the lifecycle of a Kafka container for parameterized integration tests.
@@ -54,7 +57,17 @@ import org.apache.kafka.common.errors.TopicExistsException;
  *
  * <p>The container is stopped silently on failure during initialization.
  */
-public class KafkaTestEnvironment implements AutoCloseable {
+public class KafkaTestEnvironment implements Binder, AutoCloseable {
+
+    /**
+     * The key under which this environment is bound in the plan.
+     */
+    public static final Key<KafkaTestEnvironment> ENVIRONMENT = Key.of("environment", KafkaTestEnvironment.class);
+
+    @Override
+    public void bindTo(final Bindings bindings) {
+        bindings.bind(ENVIRONMENT, this);
+    }
 
     /**
      * Bound on the broker API probe that runs after the container reports ready.

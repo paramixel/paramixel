@@ -22,11 +22,10 @@ import org.paramixel.api.Sequential;
 import org.paramixel.api.Task;
 
 /**
- * Example factory tagged as both {@code "smoke-fast"} and {@code "critical"} for tag-based selection.
+ * Example factory tagged as both {@code "smoke-fast"} and {@code "critical"} for tag-based selection. Tags
+ * come from the annotations on the factory.
  */
 public class CriticalTaggedTest {
-
-    private static final String ID_TEST = "test";
 
     /**
      * Returns a definition tagged as both {@code "smoke-fast"} and {@code "critical"}.
@@ -37,9 +36,8 @@ public class CriticalTaggedTest {
     @Paramixel.Tag("smoke-fast")
     @Paramixel.Tag("critical")
     public static Task factory() {
-        return Sequential.builder(CriticalTaggedTest.class, "CriticalTaggedTest")
-                .tags("smoke-fast", "critical")
-                .step(ID_TEST)
+        return Sequential.builder("CriticalTaggedTest")
+                .step("test", CriticalTaggedTest::test)
                 .build();
     }
 
@@ -48,8 +46,7 @@ public class CriticalTaggedTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST)
-    public static void test(final Context context) {
+    private static void test(final Context context) {
         // Intentionally empty
     }
 }

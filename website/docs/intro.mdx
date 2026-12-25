@@ -12,45 +12,47 @@ runs, executed with bounded concurrency, and reported from a single immutable re
 ```java
 public class IntroSuite {
 
-    private static final String ENVIRONMENT = "environment";
-    private static final String FIXTURE = "fixture";
+    private static final Key<Environment> ENVIRONMENT = Key.of("environment", Environment.class);
+    private static final Key<Scenario> FIXTURE = Key.of("fixture", Scenario.class);
 
     @Paramixel.TaskFactory
     public static Task factory() {
-        final var root = Parallel.builder(IntroSuite.class, "Environments", Pool.named("environments"));
+        final var root = Parallel.builder("Environments").pool(Pool.named("environments"));
         for (final var environment : environments) {
             root.step(Sequential.builder(environment.name())
                     .bind(ENVIRONMENT, environment)
-                    .before("start")
-                    .step(Sequential.builder("checks").step("health").step("metrics"))
-                    .after("stop"));
+                    .before("start", IntroSuite::start)
+                    .step(Sequential.builder("checks")
+                            .step("health", IntroSuite::health)
+                            .step("metrics", IntroSuite::metrics))
+                    .after("stop", IntroSuite::stop));
         }
         return root.build();
     }
 
-    @Paramixel.Id("start")
-    public static void start(final Context context) {
-        final var scenario = new Scenario(context.require(ENVIRONMENT, Environment.class));
+    private static void start(final Context context) {
+        final var scenario = new Scenario(context.require(ENVIRONMENT));
         context.put(FIXTURE, scenario);
         scenario.start();
     }
 }
 ```
 
-Hooks are ordinary static methods named by a stable identifier; the definition names its class once and everything below
-inherits it.
+Hooks are ordinary methods referenced by method reference, the two node kinds are `Sequential` and `Parallel`, and
+repetition, conditions, retries, timeouts, and locks are settings on any task.
 
 ## What you get
 
 - **Typed authoring, one definition type.** Builders are typed, so a helper method can declare the node type it
-  returns; every built node is an immutable `Task`, a sealed interface implemented by `Sequential`, `Parallel`, and
-  `Repeat`.
-- **Attributes, not wrapper classes.** Steps, conditions, retries, timeouts, and exclusive locks are attributes of a
+  returns; every built node is an immutable `Task`, a sealed interface implemented by `Sequential` and `Parallel`.
+- **Attributes, not wrapper classes.** Conditions, repetition, retries, timeouts, and exclusive locks are settings of a
   `Task`, not separate runtime classes.
-- **Validation before execution.** Unknown or ambiguous hook identifiers, undefined pools, nested use of the same pool or
-  lock, and acquisition cycles fail before any task callback runs.
-- **Deterministic scheduling.** Named pools bound concurrency, permits are held for whole subtrees, waiting never occupies
-  a worker, and admission is depth-first and deterministic.
+- **Typed state.** `Key<T>` constants replace string-keyed context lookups, and `Binder` lets an environment contribute
+  its own plan parameters.
+- **Validation before execution.** Invalid settings, duplicate names, nested use of the same named pool or lock, and
+  acquisition cycles fail before any task callback runs.
+- **Deterministic scheduling.** Pools bound concurrency, permits are held for whole subtrees, waiting never occupies a
+  worker, and admission is depth-first and deterministic.
 - **Honest reporting.** `FAILED`, `SKIPPED`, `ABORTED`, and `CANCELED` are distinct, non-quiescent timeouts are flagged,
   and the same `Result` drives console output and report files.
 

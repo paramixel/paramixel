@@ -46,10 +46,9 @@ public final class ConfiguredBuilderFactoryFixture {
      */
     @Paramixel.TaskFactory
     public static TaskBuilder<?> factory(final Configuration configuration) {
-        final var root = Sequential.builder(ConfiguredBuilderFactoryFixture.class, "configured")
-                .step("base");
+        final var root = Sequential.builder("configured").step("base", ConfiguredBuilderFactoryFixture::base);
         if (configuration.getBoolean(EXTRA_STEP_KEY).orElse(false)) {
-            root.step("extra");
+            root.step("extra", ConfiguredBuilderFactoryFixture::extra);
         }
         return root;
     }
@@ -59,8 +58,7 @@ public final class ConfiguredBuilderFactoryFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("base")
-    public static void base(final Context context) {
+    private static void base(final Context context) {
         DiscoveryFixtures.RECORDED.add("base");
     }
 
@@ -69,8 +67,7 @@ public final class ConfiguredBuilderFactoryFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("extra")
-    public static void extra(final Context context) {
+    private static void extra(final Context context) {
         DiscoveryFixtures.RECORDED.add("extra");
     }
 }

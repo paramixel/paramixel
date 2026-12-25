@@ -21,7 +21,7 @@ JVM system properties override `paramixel.properties`, so any key can be set at 
 1. `Runner.Builder.pool(Pool, capacity)`
 2. System property
 3. `paramixel.properties` on the classpath
-4. Built-in default
+4. Built-in default (`paramixel.parallelism` for a named pool with no configured capacity)
 
 ## Security note
 

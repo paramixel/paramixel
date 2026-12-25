@@ -20,11 +20,13 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import nonapi.org.paramixel.execution.EventPublisher;
+import nonapi.org.paramixel.execution.FailureImpl;
+import nonapi.org.paramixel.execution.ResultImpl;
 import nonapi.org.paramixel.support.UnrecoverableErrors;
 import org.paramixel.api.Configuration;
+import org.paramixel.api.Diagnostic;
 import org.paramixel.api.Failure;
 import org.paramixel.api.Listener;
 import org.paramixel.api.Result;
@@ -59,11 +61,11 @@ public final class ReportingDispatcher implements EventPublisher, AutoCloseable 
     // Guarded by deliveryLock. No listener callback is invoked while holding it.
     private final Object deliveryLock = new Object();
     private ArrayDeque<Object> queue = new ArrayDeque<>();
-    private final List<String> diagnostics = new ArrayList<>();
+    private final List<Diagnostic> diagnostics = new ArrayList<>();
     private long queueLimit;
     private long lastProgressNanos;
     private Runnable engineWakeup;
-    private Result completion;
+    private ResultImpl completion;
     private boolean delivered;
     private boolean stopped;
     private Failure deliveryFailure;
@@ -121,9 +123,9 @@ public final class ReportingDispatcher implements EventPublisher, AutoCloseable 
     /**
      * Notifies discovery completion.
      *
-     * @param root the discovered root, or empty
+     * @param root the discovered root; must not be {@code null}
      */
-    public void discoveryCompleted(final Optional<Task> root) {
+    public void discoveryCompleted(final Task root) {
         safe.onDiscoveryCompleted(root);
     }
 
@@ -133,19 +135,21 @@ public final class ReportingDispatcher implements EventPublisher, AutoCloseable 
     }
 
     /**
-     * Records a warning as a run diagnostic immediately and queues it for {@link Listener#onWarning(String)}.
+     * Records a diagnostic as a run diagnostic immediately and queues it for
+     * {@link Listener#onDiagnostic(Diagnostic)}.
      *
      * <p>Recording happens on the calling thread, so the diagnostic is kept even when a stuck listener never receives
-     * the queued warning.
+     * the queued diagnostic.
      *
-     * @param message the warning; must not be {@code null}
+     * @param diagnostic the diagnostic; must not be {@code null}
      */
     @Override
-    public void warning(final String message) {
+    public void diagnostic(final Diagnostic diagnostic) {
+        Objects.requireNonNull(diagnostic, "diagnostic is null");
         synchronized (deliveryLock) {
-            diagnostics.add("warning: " + message);
+            diagnostics.add(diagnostic);
         }
-        enqueue(new Warning(message));
+        enqueue(new DiagnosticItem(diagnostic));
     }
 
     @Override
@@ -247,7 +251,7 @@ public final class ReportingDispatcher implements EventPublisher, AutoCloseable 
                 Thread.interrupted();
                 synchronized (deliveryLock) {
                     lastProgressNanos = System.nanoTime();
-                    if (item instanceof Result) {
+                    if (item instanceof ResultImpl) {
                         delivered = true;
                         deliveryLock.notifyAll();
                         return;
@@ -268,10 +272,10 @@ public final class ReportingDispatcher implements EventPublisher, AutoCloseable 
     private void deliver(final Object item) {
         if (item instanceof TaskEvent event) {
             safe.onTaskEvent(event);
-        } else if (item instanceof Warning warning) {
-            safe.onWarning(warning.message);
-        } else if (item instanceof Result result) {
-            safe.onRunCompleted(result.withAdditionalDiagnostics(listenerDiagnostics()));
+        } else if (item instanceof DiagnosticItem diagnosticItem) {
+            safe.onDiagnostic(diagnosticItem.diagnostic());
+        } else if (item instanceof ResultImpl result) {
+            safe.onRunCompleted(result.mergeDiagnostics(listenerDiagnostics()));
         }
     }
 
@@ -291,15 +295,18 @@ public final class ReportingDispatcher implements EventPublisher, AutoCloseable 
      * @throws NullPointerException if {@code result} is {@code null}
      * @throws InterruptedException if interrupted while waiting for the listener
      */
-    public Result finish(final Result result) throws InterruptedException {
+    public ResultImpl finish(final Result result) throws InterruptedException {
         Objects.requireNonNull(result, "result is null");
+        if (!(result instanceof ResultImpl impl)) {
+            throw new IllegalArgumentException("result must be a framework result");
+        }
         synchronized (deliveryLock) {
             engineWakeup = null;
             if (!stopped) {
                 if (!underPressure()) {
                     lastProgressNanos = System.nanoTime();
                 }
-                completion = result;
+                completion = impl;
                 deliveryLock.notifyAll();
                 try {
                     while (!delivered && !stopped) {
@@ -316,12 +323,12 @@ public final class ReportingDispatcher implements EventPublisher, AutoCloseable 
                 }
             }
             UnrecoverableErrors.rethrowIfUnrecoverable(fatalListenerError);
-            final var completed = result.withAdditionalDiagnostics(listenerDiagnostics());
-            return deliveryFailure == null ? completed : completed.withInfrastructureFailure(deliveryFailure);
+            final var completed = impl.mergeDiagnostics(listenerDiagnostics());
+            return deliveryFailure == null ? completed : completed.attachInfrastructureFailure(deliveryFailure);
         }
     }
 
-    private List<String> listenerDiagnostics() {
+    private List<Diagnostic> listenerDiagnostics() {
         synchronized (deliveryLock) {
             final var collected = new ArrayList<>(diagnostics);
             collected.addAll(safe.diagnostics());
@@ -335,7 +342,7 @@ public final class ReportingDispatcher implements EventPublisher, AutoCloseable 
         }
         final var message = "Listener reporting is incomplete: " + reason + "; " + queue.size()
                 + " queued item(s) were discarded and further delivery was stopped";
-        deliveryFailure = Failure.of(DRAIN_TIMEOUT_DIAGNOSTIC, message, null, true);
+        deliveryFailure = new FailureImpl(DRAIN_TIMEOUT_DIAGNOSTIC, message, null, true);
         stopDelivery();
     }
 
@@ -359,5 +366,5 @@ public final class ReportingDispatcher implements EventPublisher, AutoCloseable 
         engineWakeup = null;
     }
 
-    private record Warning(String message) {}
+    private record DiagnosticItem(Diagnostic diagnostic) {}
 }

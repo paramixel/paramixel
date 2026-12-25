@@ -40,8 +40,8 @@ public class InheritedFactoryBaseFixture {
      */
     @Paramixel.TaskFactory
     public static Task factory() {
-        return Sequential.builder(InheritedFactoryBaseFixture.class, "inherited")
-                .step("run")
+        return Sequential.builder("inherited")
+                .step("run", InheritedFactoryBaseFixture::run)
                 .build();
     }
 
@@ -50,8 +50,7 @@ public class InheritedFactoryBaseFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         DiscoveryFixtures.RECORDED.add("inherited");
     }
 }

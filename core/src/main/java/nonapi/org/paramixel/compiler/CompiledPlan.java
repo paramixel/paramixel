@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
+import org.paramixel.api.Diagnostic;
 
 /**
  * An immutable compiled plan: the occurrence tree, its deterministic identities, its resolved child order, and the

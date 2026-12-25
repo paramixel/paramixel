@@ -27,9 +27,15 @@ import org.paramixel.api.support.RetryPolicy;
 
 /**
  * Context scope semantics: sharing along a sequential chain, isolation across a parallel boundary, per-attempt reset,
- * typing, and the absence of any close or leak behaviour.
+ * typed keys, binding precedence, and the absence of any close or leak behaviour.
  */
 class ContextStateTest {
+
+    private static final Key<String> VALUE = Key.of("value", String.class);
+    private static final Key<String> SEEDED = Key.of("seeded", String.class);
+    private static final Key<Integer> INDEX = Key.of("index", Integer.class);
+    private static final Key<String> MARKER = Key.of("marker", String.class);
+    private static final Key<Integer> OTHER = Key.of("value", Integer.class);
 
     private static java.util.List<Failure> allFailures(final TaskResult node) {
         final var failures = new java.util.ArrayList<Failure>(node.failures());
@@ -50,9 +56,9 @@ class ContextStateTest {
     @Test
     @DisplayName("CTX-01: sequential siblings share one scope")
     void sequentialSiblingsShareState() {
-        final var result = run(Sequential.builder(Hooks.class, "root")
-                .step("storeValue")
-                .step("readValue")
+        final var result = run(Sequential.builder("root")
+                .step("storeValue", Hooks::storeValue)
+                .step("readValue", Hooks::readValue)
                 .build());
 
         assertThat(result.status().isPassed()).isTrue();
@@ -61,9 +67,9 @@ class ContextStateTest {
     @Test
     @DisplayName("CTX-02: an enclosing scope is readable from a nested group")
     void nestedGroupReadsEnclosingScope() {
-        final var result = run(Sequential.builder(Hooks.class, "root")
-                .step("storeValue")
-                .step(Sequential.builder("group").step("readValue"))
+        final var result = run(Sequential.builder("root")
+                .step("storeValue", Hooks::storeValue)
+                .step(Sequential.builder("group").step("readValue", Hooks::readValue))
                 .build());
 
         assertThat(result.status().isPassed()).isTrue();
@@ -72,9 +78,10 @@ class ContextStateTest {
     @Test
     @DisplayName("CTX-03: parallel siblings do not see each other's entries")
     void parallelSiblingsAreIsolated() {
-        final var result = run(Parallel.builder(Hooks.class, "root", Pool.named("p"))
-                .step(Sequential.builder("branchA").step("storeValue"))
-                .step(Sequential.builder("branchB").step("readNothing"))
+        final var result = run(Parallel.builder("root")
+                .pool(Pool.named("p"))
+                .step(Sequential.builder("branchA").step("storeValue", Hooks::storeValue))
+                .step(Sequential.builder("branchB").step("readNothing", Hooks::readNothing))
                 .build());
 
         assertThat(result.status().isPassed()).isTrue();
@@ -83,9 +90,9 @@ class ContextStateTest {
     @Test
     @DisplayName("CTX-04: bind seeds the scope before the first hook")
     void bindSeedsScope() {
-        final var result = run(Sequential.builder(Hooks.class, "root")
-                .bind("seeded", "value")
-                .step("readSeeded")
+        final var result = run(Sequential.builder("root")
+                .bind(SEEDED, "value")
+                .step("readSeeded", Hooks::readSeeded)
                 .build());
 
         assertThat(result.status().isPassed()).isTrue();
@@ -94,9 +101,9 @@ class ContextStateTest {
     @Test
     @DisplayName("CTX-05: remove drops an entry, and removing an absent entry is not an error")
     void removeDropsEntry() {
-        final var result = run(Sequential.builder(Hooks.class, "root")
-                .step("storeValue")
-                .step("removeAndCheckGone")
+        final var result = run(Sequential.builder("root")
+                .step("storeValue", Hooks::storeValue)
+                .step("removeAndCheckGone", Hooks::removeAndCheckGone)
                 .build());
 
         assertThat(result.status().isPassed()).isTrue();
@@ -105,9 +112,9 @@ class ContextStateTest {
     @Test
     @DisplayName("CTX-06: a type mismatch names both types")
     void typeMismatchIsPrecise() {
-        final var result = run(Sequential.builder(Hooks.class, "root")
-                .step("storeValue")
-                .step("requireWrongType")
+        final var result = run(Sequential.builder("root")
+                .step("storeValue", Hooks::storeValue)
+                .step("requireWrongType", Hooks::requireWrongType)
                 .build());
 
         assertThat(result.status().isPassed()).isFalse();
@@ -118,19 +125,25 @@ class ContextStateTest {
     }
 
     @Test
-    @DisplayName("CTX-07: find tolerates a wrong type, require does not")
-    void findToleratesWrongType() {
-        final var result = run(
-                Sequential.builder(Hooks.class, "root").step("findWrongType").build());
+    @DisplayName("CTX-07: find rejects a wrong type as a lookup mismatch")
+    void findRejectsWrongType() {
+        final var result = run(Sequential.builder("root")
+                .step("storeValue", Hooks::storeValue)
+                .step("findWrongType", Hooks::findWrongType)
+                .build());
 
-        assertThat(result.status().isPassed()).isTrue();
+        assertThat(result.status().isPassed()).isFalse();
+        assertThat(allFailures(result.root().orElseThrow()))
+                .anySatisfy(failure -> assertThat(failure.message())
+                        .contains("java.lang.String")
+                        .contains("java.lang.Integer"));
     }
 
     @Test
     @DisplayName("CTX-08: null values are rejected")
     void nullValuesAreRejected() {
         final var result =
-                run(Sequential.builder(Hooks.class, "root").step("putNull").build());
+                run(Sequential.builder("root").step("putNull", Hooks::putNull).build());
 
         assertThat(result.status().isPassed()).isFalse();
         assertThat(allFailures(result.root().orElseThrow()))
@@ -140,9 +153,7 @@ class ContextStateTest {
     @Test
     @DisplayName("CTX-09: a duplicate bind name on one task is an authoring error")
     void duplicateBindOnOneTaskIsRejected() {
-        assertThatThrownBy(() -> Sequential.builder(Hooks.class, "root")
-                        .bind("name", "a")
-                        .bind("name", "b"))
+        assertThatThrownBy(() -> Sequential.builder("root").bind(SEEDED, "a").bind(Key.of("seeded", Integer.class), 1))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Duplicate bind name");
     }
@@ -150,9 +161,9 @@ class ContextStateTest {
     @Test
     @DisplayName("CTX-09b: sibling tasks in a sequential chain may bind the same name")
     void siblingBindsAreAllowed() {
-        final var root = Sequential.builder(Hooks.class, "root");
+        final var root = Sequential.builder("root");
         for (var i = 0; i < 3; i++) {
-            root.step(Sequential.builder("branch-" + i).bind("index", i).step("requireIndex"));
+            root.step(Sequential.builder("branch-" + i).bind(INDEX, i).step("requireIndex", Hooks::requireIndex));
         }
         assertThat(run(root.build()).status().isPassed()).isTrue();
     }
@@ -160,9 +171,10 @@ class ContextStateTest {
     @Test
     @DisplayName("CTX-10: the same bind name in two parallel branches is allowed")
     void duplicateBindAcrossScopesIsAllowed() {
-        final var result = run(Parallel.builder(Hooks.class, "root", Pool.named("p"))
-                .step(Sequential.builder("a").bind("name", "a"))
-                .step(Sequential.builder("b").bind("name", "b"))
+        final var result = run(Parallel.builder("root")
+                .pool(Pool.named("p"))
+                .step(Sequential.builder("a").bind(SEEDED, "a"))
+                .step(Sequential.builder("b").bind(SEEDED, "b"))
                 .build());
 
         assertThat(result.status().isPassed()).isTrue();
@@ -173,18 +185,69 @@ class ContextStateTest {
     void retryResetsScope() {
         Hooks.RETRY_CALLS.set(0);
 
-        final var result = run(Sequential.builder(Hooks.class, "retrying")
+        final var result = run(Sequential.builder("retrying")
                 .retry(RetryPolicy.builder().maxAttempts(2).build())
-                .step("putOnceThenFail")
+                .step("putOnceThenFail", Hooks::putOnceThenFail)
                 .build());
 
         assertThat(result.status().isPassed()).isTrue();
     }
 
+    @Test
+    @DisplayName("CTX-12: put on a bound name is an error, not an override")
+    void putOnBoundNameFails() {
+        final var result = run(Sequential.builder("root")
+                .bind(SEEDED, "bound")
+                .step("putSeeded", Hooks::putSeeded)
+                .build());
+
+        assertThat(result.status().isPassed()).isFalse();
+        assertThat(allFailures(result.root().orElseThrow()))
+                .anySatisfy(failure ->
+                        assertThat(failure.message()).contains("seeded").contains("bind"));
+    }
+
+    @Test
+    @DisplayName("CTX-13: remove on a bound name is an error")
+    void removeOnBoundNameFails() {
+        final var result = run(Sequential.builder("root")
+                .bind(SEEDED, "bound")
+                .step("removeSeeded", Hooks::removeSeeded)
+                .build());
+
+        assertThat(result.status().isPassed()).isFalse();
+        assertThat(allFailures(result.root().orElseThrow()))
+                .anySatisfy(failure ->
+                        assertThat(failure.message()).contains("seeded").contains("bind"));
+    }
+
+    @Test
+    @DisplayName("CTX-14: overwriting an earlier put of the same key is allowed")
+    void putOverwritesSameKey() {
+        final var result = run(Sequential.builder("root")
+                .step("storeValue", Hooks::storeValue)
+                .step("overwriteValue", Hooks::overwriteValue)
+                .step("readOverwritten", Hooks::readOverwritten)
+                .build());
+
+        assertThat(result.status().isPassed()).isTrue();
+    }
+
+    @Test
+    @DisplayName("CTX-15: a context key is validated eagerly")
+    void keyValidation() {
+        assertThatThrownBy(() -> Key.of(null, String.class)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> Key.of("x", null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> Key.of(" ", String.class)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(Key.of("same", String.class)).isEqualTo(Key.of("same", String.class));
+        assertThat(Key.of("same", String.class)).isNotEqualTo(Key.of("same", Integer.class));
+        assertThat(Key.of("named", String.class).toString()).isEqualTo("named");
+    }
+
     /**
-     * Anchor class for the scope cases.
+     * Hook methods for the scope cases.
      */
-    public static final class Hooks {
+    private static final class Hooks {
 
         static final AtomicInteger RETRY_CALLS = new AtomicInteger();
 
@@ -192,60 +255,66 @@ class ContextStateTest {
             // Intentionally empty
         }
 
-        @Paramixel.Id("storeValue")
-        public static void storeValue(final Context context) {
-            context.put("value", "stored");
+        private static void storeValue(final Context context) {
+            context.put(VALUE, "stored");
         }
 
-        @Paramixel.Id("readValue")
-        public static void readValue(final Context context) {
-            assertThat(context.require("value", String.class)).isEqualTo("stored");
+        private static void overwriteValue(final Context context) {
+            context.put(VALUE, "overwritten");
         }
 
-        @Paramixel.Id("readNothing")
-        public static void readNothing(final Context context) {
-            assertThat(context.find("value", String.class)).isEmpty();
+        private static void readOverwritten(final Context context) {
+            assertThat(context.require(VALUE)).isEqualTo("overwritten");
         }
 
-        @Paramixel.Id("readSeeded")
-        public static void readSeeded(final Context context) {
-            assertThat(context.require("seeded", String.class)).isEqualTo("value");
+        private static void readValue(final Context context) {
+            assertThat(context.require(VALUE)).isEqualTo("stored");
         }
 
-        @Paramixel.Id("removeAndCheckGone")
-        public static void removeAndCheckGone(final Context context) {
-            context.remove("value");
-            context.remove("never-stored");
-            assertThat(context.find("value", String.class)).isEmpty();
+        private static void readNothing(final Context context) {
+            assertThat(context.find(VALUE)).isEmpty();
         }
 
-        @Paramixel.Id("requireWrongType")
-        public static void requireWrongType(final Context context) {
-            context.require("value", Integer.class);
+        private static void readSeeded(final Context context) {
+            assertThat(context.require(SEEDED)).isEqualTo("value");
         }
 
-        @Paramixel.Id("findWrongType")
-        public static void findWrongType(final Context context) {
-            assertThat(context.find("value", Integer.class)).isEmpty();
+        private static void removeAndCheckGone(final Context context) {
+            context.remove(VALUE);
+            context.remove(Key.of("never-stored", String.class));
+            assertThat(context.find(VALUE)).isEmpty();
         }
 
-        @Paramixel.Id("putNull")
-        public static void putNull(final Context context) {
-            context.put("value", null);
+        private static void requireWrongType(final Context context) {
+            context.require(OTHER);
         }
 
-        @Paramixel.Id("requireIndex")
-        public static void requireIndex(final Context context) {
-            assertThat(context.require("index", Integer.class)).isGreaterThanOrEqualTo(0);
+        private static void findWrongType(final Context context) {
+            context.find(OTHER);
         }
 
-        @Paramixel.Id("putOnceThenFail")
-        public static void putOnceThenFail(final Context context) {
+        private static void putNull(final Context context) {
+            context.put(VALUE, null);
+        }
+
+        private static void requireIndex(final Context context) {
+            assertThat(context.require(INDEX)).isGreaterThanOrEqualTo(0);
+        }
+
+        private static void putOnceThenFail(final Context context) {
             if (RETRY_CALLS.incrementAndGet() == 1) {
-                context.put("marker", "first attempt");
-                throw new FailException("first attempt fails");
+                context.put(MARKER, "first attempt");
+                throw FailException.fail("first attempt fails");
             }
-            assertThat(context.find("marker", String.class)).isEmpty();
+            assertThat(context.find(MARKER)).isEmpty();
+        }
+
+        private static void putSeeded(final Context context) {
+            context.put(SEEDED, "runtime");
+        }
+
+        private static void removeSeeded(final Context context) {
+            context.remove(SEEDED);
         }
     }
 }

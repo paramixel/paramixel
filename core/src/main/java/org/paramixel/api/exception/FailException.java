@@ -23,7 +23,7 @@ import nonapi.org.paramixel.support.Arguments;
  * Signals a deliberate, author-initiated failure.
  *
  * <p>Distinct from an uncaught exception only in intent: the runtime records either as
- * {@link org.paramixel.api.Status.Kind#FAILED} with the original cause, and cleanup still runs.
+ * {@link org.paramixel.api.Outcome#FAILED} with the original cause, and cleanup still runs.
  *
  * <p>Use the factory methods {@link #fail()} and {@link #fail(String)} at the call site:
  * {@code throw fail("unexpected payload")}.
@@ -39,7 +39,7 @@ public final class FailException extends ParamixelException {
      * @throws NullPointerException if {@code message} is {@code null}
      * @throws IllegalArgumentException if {@code message} is blank
      */
-    public FailException(final String message) {
+    private FailException(final String message) {
         super(Objects.requireNonNull(message, "message is null"));
         Arguments.requireNonBlank(message, "message is blank");
     }
@@ -52,7 +52,7 @@ public final class FailException extends ParamixelException {
      * @throws NullPointerException if {@code message} or {@code cause} is {@code null}
      * @throws IllegalArgumentException if {@code message} is blank
      */
-    public FailException(final String message, final Throwable cause) {
+    private FailException(final String message, final Throwable cause) {
         super(Objects.requireNonNull(message, "message is null"), Objects.requireNonNull(cause, "cause is null"));
         Arguments.requireNonBlank(message, "message is blank");
     }

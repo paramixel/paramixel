@@ -51,13 +51,12 @@ class ReportingTest {
 
     private static Task definition() {
         return Sequential.builder("root")
-                .step("pass", () -> {})
-                .step(
-                        "fail",
-                        () -> {
+                .step("pass", context -> {})
+                .step(Sequential.builder("fail")
+                        .step("work", context -> {
                             throw new IllegalStateException("boom");
-                        },
-                        children -> children.step("nested", () -> {}))
+                        })
+                        .step("nested", context -> {}))
                 .build();
     }
 
@@ -67,7 +66,7 @@ class ReportingTest {
                 .listener(ReportFileListenerFactory.listener(file))
                 .build()
                 .run(definition());
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(file).exists();
         return file;
     }
@@ -87,7 +86,7 @@ class ReportingTest {
     void jsonReport() throws Exception {
         final var content = Files.readString(report("report.json"));
 
-        assertThat(content).contains("\"schemaVersion\": 2");
+        assertThat(content).contains("\"schemaVersion\": 3");
         assertThat(content).contains("\"status\": \"FAILED\"");
         assertThat(content).contains("\"occurrenceId\": \"0\"");
         assertThat(content).contains("\"path\": \"root > fail\"");
@@ -114,10 +113,10 @@ class ReportingTest {
         final var reason = "reason\r\nsecond\tline";
         final var file = tempDir.resolve("attributes.xml");
         final var definition = Sequential.builder(name)
-                .before(() -> {
+                .before("before", context -> {
                     throw new IllegalStateException(reason);
                 })
-                .step("unstarted", () -> {})
+                .step("unstarted", context -> {})
                 .build();
         final var result = Runner.builder()
                 .listener(ReportFileListenerFactory.listener(file))
@@ -129,9 +128,13 @@ class ReportingTest {
         final var root = (Element) document.getElementsByTagName("task").item(0);
         final var failure = root.getElementsByTagName("failure").item(0);
         final var rootResult = result.root().orElseThrow();
+        final var before = rootResult.children().stream()
+                .filter(child -> child.slot() == TaskResult.Slot.BEFORE)
+                .findFirst()
+                .orElseThrow();
         assertThat(root.getAttribute("name")).isEqualTo(rootResult.name()).isEqualTo(name);
         assertThat(failure.getTextContent())
-                .isEqualTo(rootResult.failures().get(0).message())
+                .isEqualTo(before.failures().get(0).message())
                 .contains(reason);
     }
 
@@ -142,7 +145,7 @@ class ReportingTest {
         Runner.builder()
                 .listener(ReportFileListenerFactory.listener(file))
                 .build()
-                .run(Sequential.builder(name).step("work", () -> {}).build());
+                .run(Sequential.builder(name).step("work", context -> {}).build());
         final var document = DocumentBuilderFactory.newInstance()
                 .newDocumentBuilder()
                 .parse(new ByteArrayInputStream(Files.readAllBytes(file)));
@@ -168,8 +171,7 @@ class ReportingTest {
         assertThat(content).contains("Paramixel run");
         assertThat(content.lines().anyMatch(line -> line.matches("^├─ pass PASS \\(\\d+ ms\\)$")))
                 .isTrue();
-        assertThat(content.lines()
-                        .anyMatch(line -> line.matches("^└─ fail \\(sequential\\) FAIL \\(\\d+ ms\\)( — .*)?$")))
+        assertThat(content.lines().anyMatch(line -> line.matches("^└─ fail FAIL \\(\\d+ ms\\)( — .*)?$")))
                 .isTrue();
         assertThat(content.lines().anyMatch(line -> line.matches("^   └─ nested SKIP( — .*)?$")))
                 .isTrue();
@@ -198,7 +200,7 @@ class ReportingTest {
         final Supplier<Task> definition = () -> Sequential.builder("root")
                 .step(Sequential.builder("retried")
                         .retry(RetryPolicy.attempts(3))
-                        .step("probe", () -> {
+                        .step("probe", context -> {
                             if (attempts.incrementAndGet() < 3) {
                                 throw new IllegalStateException("not yet");
                             }
@@ -210,7 +212,7 @@ class ReportingTest {
 
         final var text = Files.readString(textFile);
         assertThat(text).contains("3 attempts, 2 failed");
-        assertThat(text).contains("retried (sequential)");
+        assertThat(text).contains("retried");
         assertThat(text).contains("attempt 1 of 3");
         assertThat(text).contains("superseded");
         assertThat(text).contains("attempt 3 of 3");
@@ -230,7 +232,7 @@ class ReportingTest {
     void jsonReportsRootAttemptTotal() throws Exception {
         final Task definition = Sequential.builder("root")
                 .retry(RetryPolicy.attempts(2))
-                .step("fail", () -> {
+                .step("fail", context -> {
                     throw new IllegalStateException("boom");
                 })
                 .build();
@@ -259,7 +261,7 @@ class ReportingTest {
                 .run(nonQuiescentDefinition());
 
         assertThat(consoleResult.isQuiescent()).isFalse();
-        assertThat(out.toString(StandardCharsets.UTF_8)).contains("diagnostic NON_QUIESCENT");
+        assertThat(out.toString(StandardCharsets.UTF_8)).contains("diagnostic").contains("NON_QUIESCENT");
 
         final var file = tempDir.resolve("non-quiescent.log");
         final var fileResult = Runner.builder()
@@ -276,7 +278,7 @@ class ReportingTest {
     @DisplayName("the XML report stays well-formed when names and messages contain control characters")
     void xmlReportReplacesIllegalControlCharacters() throws Exception {
         final Task definition = Sequential.builder("root")
-                .step("bell\u0007step", () -> {
+                .step("bell\u0007step", context -> {
                     throw new IllegalStateException("bad \u0001 byte and \u001b[31mANSI\u001b[0m color");
                 })
                 .build();
@@ -298,7 +300,7 @@ class ReportingTest {
     @DisplayName("a report is still written when a failure message contains an unpaired surrogate")
     void reportWrittenDespiteUnpairedSurrogate() throws Exception {
         final Task definition = Sequential.builder("root")
-                .step("truncated", () -> {
+                .step("truncated", context -> {
                     // A message cut in the middle of a surrogate pair, as naive truncation of an emoji produces.
                     throw new IllegalStateException("cut \uD83D");
                 })
@@ -310,7 +312,8 @@ class ReportingTest {
                 .build()
                 .run(definition);
 
-        assertThat(result.diagnostics()).noneMatch(diagnostic -> diagnostic.contains("Failed to write report"));
+        assertThat(result.diagnostics())
+                .noneMatch(diagnostic -> diagnostic.toString().contains("Failed to write report"));
         assertThat(file).exists();
         assertThat(Files.readString(file)).contains("\"status\": \"FAILED\"");
     }
@@ -318,7 +321,7 @@ class ReportingTest {
     private static Task nonQuiescentDefinition() {
         return Sequential.builder("root")
                 .timeout(Duration.ofMillis(80))
-                .step("stuck", () -> {
+                .step("stuck", context -> {
                     final var deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(400);
                     while (System.nanoTime() < deadline) {
                         try {

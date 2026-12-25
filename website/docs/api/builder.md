@@ -1,151 +1,183 @@
 ---
 title: TaskBuilder
-description: The typed authoring surface for binds, bodies, hooks, children, and policies.
+description: The typed authoring surface for binds, hooks, children, and policies.
 ---
 
 # TaskBuilder
 
 ```java
-public abstract class TaskBuilder<S extends TaskBuilder<S>> {
-    public S before(String id);
-    public S before(Task task);
-    public S before(TaskBuilder<?> builder);
-    public S step(String id);
-    public S step(Task task);
-    public S step(TaskBuilder<?> builder);
-    public S after(String id);
-    public S after(Task task);
-    public S after(TaskBuilder<?> builder);
-    public S body(String id);
-    public S onlyIf(String id);
+public abstract class TaskBuilder<S extends TaskBuilder<S>> implements TaskSource {
+    public <T> S bind(Key<T> key, T value);
+    public S bind(Binder binder);
 
-    public S bind(String name, Object value);
+    public S before(String name, Hook hook);
+    public S before(TaskSource task);
+    public S after(String name, Hook hook);
+    public S after(TaskSource task);
 
+    public S step(String name, Hook hook);
+    public S step(TaskSource task);
+
+    public S onlyIf(Condition condition);
+    public S tags(String... tags);
     public S shuffle();
-    public S shuffle(long seed);
-    public S tags(String... values);
     public S timeout(Duration timeout);
     public S retry(RetryPolicy policy);
+    public S repeat(RepeatPolicy policy);
     public S isolated(String lockName);
+
+    public abstract Task build();
+    @Override public final Task toTask() { return build(); }
+}
+
+public final class SequentialBuilder extends TaskBuilder<SequentialBuilder> {
+    public SequentialBuilder independent();
+    @Override public Sequential build();
+}
+
+public final class ParallelBuilder extends TaskBuilder<ParallelBuilder> {
+    public ParallelBuilder pool(Pool pool);
+    public ParallelBuilder parallelism(int parallelism);
+    @Override public Parallel build();
 }
 ```
 
-`build()` is overridden by each concrete builder to return that builder's node type: `SequentialBuilder.build()` returns
-`Sequential`, `ParallelBuilder.build()` returns `Parallel`, and `RepeatBuilder.build()` returns `Repeat`.
+Hooks, conditions, and repeat predicates are functional interfaces in the same package:
 
-Every hook is an ordinary `public static` method named by a stable identifier, and the tree refers to it by that
-identifier. There is no functional-interface overload and no generic instance type.
+| Interface | Signature | Used by |
+| --- | --- | --- |
+| `Hook` | `void run(Context context) throws Throwable` | `step`, `before`, `after` |
+| `Condition` | `boolean test(Context context) throws Throwable` | `onlyIf` |
+| `RepeatCondition` | `boolean test(Context context, Status status) throws Throwable` | `RepeatPolicy.Builder.until` |
+
+Pass a method reference (`MyTest::check`) or a lambda (`context -> ...`); both are ordinary Java with no reflective
+lookup. Method references are recommended because they are findable by name and checked at compile time.
 
 ## The node grammar
 
-Every node is exactly:
+Every node is built in this order:
 
 ```
-bind*  →  before?  →  body? step*  →  after?
+bind* / settings / before  →  step*  →  after
 ```
 
-A node may declare a body, children, or both. A node that declares no body, no children, no `before` or `after` slot, no
-`onlyIf` condition, and no repeat policy is a no-op: it passes when admitted, and the compiler reports an `EMPTY_TASK`
-warning. Timeouts, retry policies, locks, tags, and shuffle seeds do not count as work.
-
-- `bind` declares a value that **already exists when the plan is built**. It may be called any number of times, never
-  accepts a supplier or lambda, and a duplicate name on one node throws `IllegalArgumentException`.
-- `before` and `after` are **single slots**. Each takes an annotation id, a `Task`, or a `TaskBuilder`; a second call
-  throws `IllegalStateException` at the call site.
-- `step` adds children in declaration order and takes the same three argument kinds.
+`bind`, `before`, and every setting except `after` must be called before the first `step(...)`; `after` may be called
+at any time. At execution a node runs its condition (when declared), seeds its bindings, runs its `before` task, runs
+its children (or its own hook for a leaf), and finally runs its `after` task. A node with no hook, children, `before`,
+`after`, or `onlyIf` is a no-op and the compiler reports an `EMPTY_TASK` warning.
 
 ```java
-Sequential.builder(ScenarioTest.class, "ScenarioTest")
+Sequential.builder("ScenarioTest")
         .bind(ENVIRONMENT, environment)
-        .before(ID_START)
-        .step(Sequential.builder("checks").step(ID_HEALTH))
-        .after(ID_STOP);
+        .before("start", ScenarioTest::start)
+        .step(Sequential.builder("checks").step("health", ScenarioTest::health))
+        .after("stop", ScenarioTest::stop);
 ```
-
-The class literal appears **once per definition root**; everything attached below it inherits it. Identifiers resolve
-only against methods declared by that class — inheritance is not consulted — and they are also the labels reported for
-the hooks (`before[start]`, `body[health]`).
-
-Hook IDs have a maximum of 64 UTF-16 code units across all named builder methods. An overlong reference throws
-`IllegalArgumentException` at the builder call. The display-name limit for tasks is 512 UTF-16 code units.
-
-| Builder method | Public static hook signature |
-| --- | --- |
-| `before(id)`, `step(id)`, `body(id)`, `after(id)` | `void hook(Context)`, optionally with checked exceptions |
-| `onlyIf(id)` | `boolean hook(Context)` or `Boolean hook(Context)` |
-| `RepeatBuilder.until(id)` | `boolean hook(Context, Status)` or `Boolean hook(Context, Status)` |
-
-Predicate hooks can declare unchecked exceptions. A boxed `null` result is treated as `false`. In a named Java module,
-export the package of a public anchor to `org.paramixel.api` or open it to that module. A non-public anchor requires
-an open package. The builder checks access when it resolves the hook.
 
 ## Composing several setup or cleanup phases
 
-Because each slot holds one thing, several phases are composed into a subtree rather than repeated:
+Each slot holds one `TaskSource`, so several phases are composed into a subtree rather than repeated:
 
 ```java
 // two setup phases, in order
-.before(Sequential.builder("setup").step(ID_START_DB).step(ID_START_APP))
+.before(Sequential.builder("setup")
+        .step("start-db", MySuite::startDatabase)
+        .step("start-app", MySuite::startApplication))
 
 // two cleanup phases, keeping reverse order and run-all behavior
-.after(Sequential.builder("cleanup").independent().step(ID_STOP_APP).step(ID_STOP_DB))
+.after(Sequential.builder("cleanup")
+        .independent()
+        .step("stop-app", MySuite::stopApplication)
+        .step("stop-db", MySuite::stopDatabase))
 ```
 
-A `Sequential` cleanup subtree is `dependent()` by default, so a failing cleanup step skips the later ones;
+A `Sequential` cleanup subtree is dependent by default, so a failing cleanup step skips the later ones;
 `independent()` is how a cleanup that must always finish declares itself.
 
 ## Bound values versus runtime state
 
 `bind` and `put` are deliberately different:
 
-| | `bind(name, value)` | `put(name, value)` |
+| | `bind(key, value)` | `put(key, value)` |
 | --- | --- | --- |
 | When the value exists | Before the plan is built | While the test runs |
 | Where it is declared | On the node, visible to its subtree | In the scope of the occurrence that writes it |
 | Reported | Yes, as a plan parameter | Never |
-| Accepts a lambda or supplier | No | Not applicable: the value is passed in already created |
+| Accepts a lambda or supplier | No; and a `Binder` runs immediately | Not applicable: the value is passed in already created |
 
 A value that only exists while the test runs — a started container, a client, a temporary directory — is created in the
 `before` slot and stored with `put`:
 
 ```java
-Sequential.builder(MyTest.class, "scenario")
-        .bind(ENVIRONMENT, environment)
-        .before(ID_SET_UP)
-        .step(ID_CHECK)
-        .after(ID_TEAR_DOWN);
+private static final Key<Environment> ENVIRONMENT = Key.of("environment", Environment.class);
+private static final Key<Client> CLIENT = Key.of("client", Client.class);
 
-@Paramixel.Id(ID_SET_UP)
-public static void setUp(final Context context) throws Exception {
-    final var client = Client.start(context.require(ENVIRONMENT, Environment.class));
+Sequential.builder("scenario")
+        .bind(ENVIRONMENT, environment)
+        .before("set-up", MyTest::setUp)
+        .step("check", MyTest::check)
+        .after("tear-down", MyTest::tearDown);
+
+private static void setUp(final Context context) throws Exception {
+    final var client = Client.start(context.require(ENVIRONMENT));
     context.put(CLIENT, client);
 }
 ```
 
+A `Binder` is a reusable contributor of bound values:
+
+```java
+public final class EnvironmentFixture implements Binder {
+    public static final Key<EnvironmentFixture> ENVIRONMENT =
+            Key.of("environment", EnvironmentFixture.class);
+
+    @Override
+    public void bindTo(final Bindings bindings) {
+        bindings.bind(ENVIRONMENT, this);
+    }
+}
+
+// factory: .bind(environment)
+```
+
+`bind(Binder)` invokes `bindTo` immediately, inside the call, and an exception the binder throws propagates unchanged.
+Bind only values that already exist when the plan is built.
+
 ## Builder rules
 
-- Identifiers are resolved when the definition is built, before any hook runs; every problem in one definition is
-  reported together as a `CompilationException`.
-- A builder passed to `before`, `step`, or `after` is **held**, not built: it is materialized when the parent is built,
-  so a change made to it after it was passed in still takes effect.
-- Passing the same builder instance more than once anywhere in one tree is an authoring error reported at build time.
-  Pass a built `Task` twice when the same subtree must appear in two places; each placement compiles to its own
-  occurrence.
-- A cycle through a step, before slot, or after slot is reported with its builder path in a `CompilationException`.
-- `bind` places a value in the node's scope before its `before` slot runs, so the slot, the steps, the `after` slot, and
-  every descendant see it. A descendant that binds the same name shadows it inside its own subtree only.
-- `build()` returns a deep snapshot, may be called repeatedly, and performs no user work.
+1. **Null checks.** Every argument must be non-null (`NullPointerException` naming the parameter).
+2. **Names.** Task, step, before, and after names must be nonblank and at most 512 characters. Sibling step names do
+   not need to be unique.
+3. **Snapshots.** `step`, `before`, and `after` call `toTask()` immediately and store the resulting immutable `Task`.
+   Changing a builder after passing it has no effect on the parent. Passing the same builder twice is allowed and
+   yields two equal snapshots.
+4. **Once-only.** `before`, `after`, `onlyIf`, `tags`, `shuffle`, `timeout`, `retry`, `repeat`, `isolated`,
+   `independent`, `pool`, and `parallelism` may each be called at most once per builder. A second call throws
+   `IllegalStateException` naming the method and the task.
+5. **Ordering.** `bind`, `before`, and every setting except `after` must be called before the first `step(...)`. A call
+   after a step throws `IllegalStateException`, for example
+   `Task 'suite': timeout(...) must be called before the first step(...)`. `after(...)` may be called at any time.
+6. **Bind duplicates.** Binding the same key twice on one node throws `IllegalArgumentException`, whether through
+   `bind(key, value)` or a `Binder`. Two keys with the same name and different types are also a duplicate; names must
+   be unique per node.
+7. **Binder timing.** `bind(Binder)` calls `binder.bindTo(...)` immediately. Exceptions propagate unchanged.
+8. **Parallel capacity.** `pool(...)` and `parallelism(...)` are mutually exclusive, and `parallelism` must be at
+   least one.
+9. **retry + repeat.** A task may not carry both `retry` and `repeat`; the compiler rejects it with
+   `RETRY_AND_REPEAT`.
+10. **Repeated builds.** `build()` may be called more than once and returns equal immutable snapshots. It performs no
+    user work.
 
 ## Compile-time guidance
 
-- `.independent()` exists only on `SequentialBuilder`.
-- `Parallel.builder(name, Pool.named("x"))` requires a `Pool`; a second `String` does not compile.
-- `child(...)` and `children(...)` do not exist: children are added with `step(...)`.
-- A lambda body does not compile as a `before`, `step`, or `after` argument: the authoring surface takes an id, a
-  `Task`, or a `TaskBuilder`.
-- An identifier used in a definition with no anchor is rejected when the definition is built.
+- `.independent()` exists only on `SequentialBuilder`; `dependent()` does not exist, because dependent is the default.
+- `Parallel.builder(name).pool(Pool.named("x"))` or `.parallelism(n)` selects capacity; the old two-argument builder
+  form does not compile.
+- There is no `body(...)`, `mode()`, `shuffle(long)`, or anchor class argument.
+- Hook identifiers are gone: every hook is a typed method reference or lambda, so an unknown hook or missing anchor is
+  a compile error rather than a compile-time plan diagnostic.
 
 ## Next
 
-- [Named builders](../api/named-builders) — `Sequential`, `Parallel`, and repetition views.
+- [Named builders](../api/named-builders) — `Sequential` and `Parallel` views.
 - [Result](../api/result) — what a run produces.

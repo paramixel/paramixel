@@ -38,9 +38,9 @@ public final class GammaFixture {
     @Paramixel.Tag("gamma")
     @Paramixel.TaskFactory
     public static Task factory() {
-        return Sequential.builder(GammaFixture.class, "gamma")
+        return Sequential.builder("gamma")
                 .tags("gamma")
-                .step("run")
+                .step("run", GammaFixture::run)
                 .build();
     }
 
@@ -49,8 +49,7 @@ public final class GammaFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         DiscoveryFixtures.RECORDED.add("gamma");
     }
 }

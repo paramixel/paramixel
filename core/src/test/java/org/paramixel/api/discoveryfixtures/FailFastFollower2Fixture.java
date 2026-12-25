@@ -38,8 +38,8 @@ public final class FailFastFollower2Fixture {
      */
     @Paramixel.TaskFactory
     public static Task factory() {
-        return Sequential.builder(FailFastFollower2Fixture.class, "follower-2")
-                .step("run")
+        return Sequential.builder("follower-2")
+                .step("run", FailFastFollower2Fixture::run)
                 .build();
     }
 
@@ -48,8 +48,7 @@ public final class FailFastFollower2Fixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         DiscoveryFixtures.RECORDED.add("follower-2");
     }
 }

@@ -23,9 +23,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Parallel;
 import org.paramixel.api.Paramixel;
-import org.paramixel.api.Pool;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
 import org.paramixel.api.Task;
@@ -40,13 +40,7 @@ import org.paramixel.api.Task;
  */
 public class ParallelInstanceTest {
 
-    private static final String ID_NOOP = "noop";
-    private static final String ID_METHOD_1 = "method1";
-    private static final String ID_METHOD_2 = "method2";
-    private static final String ID_METHOD_3 = "method3";
-    private static final String ID_VALIDATE = "validate";
-
-    private static final String FIXTURE = "fixture";
+    private static final Key<ParallelInstanceTest> FIXTURE = Key.of("fixture", ParallelInstanceTest.class);
 
     private static final int METHOD_COUNT = 3;
     private static final int PARALLELISM = METHOD_COUNT;
@@ -64,11 +58,7 @@ public class ParallelInstanceTest {
      */
     public static void main(final String[] args) {
         resetCounts();
-        System.exit(Runner.builder()
-                .pool(Pool.named("methods"), PARALLELISM)
-                .build()
-                .run(factory())
-                .exitCode());
+        System.exit(Runner.builder().build().run(factory()).exitCode());
     }
 
     /**
@@ -80,17 +70,18 @@ public class ParallelInstanceTest {
     public static Task factory() {
         resetCounts();
 
-        return Sequential.builder(ParallelInstanceTest.class, "ParallelInstanceTest")
+        return Sequential.builder("ParallelInstanceTest")
                 .bind(FIXTURE, new ParallelInstanceTest())
-                .before(ID_NOOP)
-                .step(Parallel.builder("parallel-methods", Pool.named("methods"))
-                        .step(ID_METHOD_1)
-                        .step(ID_METHOD_2)
-                        .step(ID_METHOD_3))
+                .before("noop", ParallelInstanceTest::noop)
+                .step(Parallel.builder("parallel-methods")
+                        .parallelism(PARALLELISM)
+                        .step("method1", ParallelInstanceTest::methodOne)
+                        .step("method2", ParallelInstanceTest::methodTwo)
+                        .step("method3", ParallelInstanceTest::methodThree))
                 .after(Sequential.builder("cleanup")
                         .independent()
-                        .step(ID_VALIDATE)
-                        .step(ID_NOOP))
+                        .step("validate", ParallelInstanceTest::validate)
+                        .step("noop", ParallelInstanceTest::noop))
                 .build();
     }
 
@@ -99,8 +90,7 @@ public class ParallelInstanceTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_NOOP)
-    public static void noop(final Context context) {
+    private static void noop(final Context context) {
         // Intentionally empty
     }
 
@@ -110,9 +100,8 @@ public class ParallelInstanceTest {
      * @param context the execution context
      * @throws InterruptedException if interrupted while waiting
      */
-    @Paramixel.Id(ID_METHOD_1)
-    public static void methodOne(final Context context) throws InterruptedException {
-        context.require(FIXTURE, ParallelInstanceTest.class).method();
+    private static void methodOne(final Context context) throws InterruptedException {
+        context.require(FIXTURE).method();
     }
 
     /**
@@ -121,9 +110,8 @@ public class ParallelInstanceTest {
      * @param context the execution context
      * @throws InterruptedException if interrupted while waiting
      */
-    @Paramixel.Id(ID_METHOD_2)
-    public static void methodTwo(final Context context) throws InterruptedException {
-        context.require(FIXTURE, ParallelInstanceTest.class).method();
+    private static void methodTwo(final Context context) throws InterruptedException {
+        context.require(FIXTURE).method();
     }
 
     /**
@@ -132,9 +120,8 @@ public class ParallelInstanceTest {
      * @param context the execution context
      * @throws InterruptedException if interrupted while waiting
      */
-    @Paramixel.Id(ID_METHOD_3)
-    public static void methodThree(final Context context) throws InterruptedException {
-        context.require(FIXTURE, ParallelInstanceTest.class).method();
+    private static void methodThree(final Context context) throws InterruptedException {
+        context.require(FIXTURE).method();
     }
 
     /**
@@ -142,8 +129,7 @@ public class ParallelInstanceTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_VALIDATE)
-    public static void validate(final Context context) {
+    private static void validate(final Context context) {
         verify();
     }
 

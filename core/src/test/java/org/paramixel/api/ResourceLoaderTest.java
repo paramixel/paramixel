@@ -74,7 +74,7 @@ class ResourceLoaderTest {
     }
 
     @Test
-    void missingResourceReturnsNullAfterAllFallbacks() {
+    void missingResourceReturnsNullAfterEveryFallback() {
         assertThat(ResourceLoader.getResourceAsStream("paramixel-review-missing-resource"))
                 .isNull();
     }

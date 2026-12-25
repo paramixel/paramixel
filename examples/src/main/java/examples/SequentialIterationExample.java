@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
@@ -30,13 +31,8 @@ import org.paramixel.api.Task;
  */
 public class SequentialIterationExample {
 
-    private static final String ID_BEFORE = "before";
-    private static final String ID_TEST = "test";
-    private static final String ID_AFTER = "after";
-    private static final String ID_VALIDATE = "validate";
-
-    private static final String INDEX = "index";
-    private static final String FIXTURE = "fixture";
+    private static final Key<Integer> INDEX = Key.of("index", Integer.class);
+    private static final Key<SequentialIterationExample> FIXTURE = Key.of("fixture", SequentialIterationExample.class);
 
     private static final int ARGUMENT_COUNT = 5;
     private static final int TEST_COUNT_PER_ARGUMENT = 3;
@@ -68,17 +64,17 @@ public class SequentialIterationExample {
     @Paramixel.TaskFactory
     public static Task factory() {
         resetCounts();
-        final var root = Sequential.builder(SequentialIterationExample.class, "SequentialIterationExample");
+        final var root = Sequential.builder("SequentialIterationExample");
         for (var i = 0; i < ARGUMENT_COUNT; i++) {
             root.step(Sequential.builder("string-" + i)
                     .bind(INDEX, i)
-                    .before(ID_BEFORE)
-                    .step(ID_TEST)
-                    .step(ID_TEST)
-                    .step(ID_TEST)
-                    .after(ID_AFTER));
+                    .before("before", SequentialIterationExample::beforeHook)
+                    .step("test", SequentialIterationExample::testHook)
+                    .step("test", SequentialIterationExample::testHook)
+                    .step("test", SequentialIterationExample::testHook)
+                    .after("after", SequentialIterationExample::afterHook));
         }
-        return root.after(ID_VALIDATE).build();
+        return root.after("validate", SequentialIterationExample::validateHook).build();
     }
 
     private SequentialIterationExample(final int argumentIndex) {
@@ -90,9 +86,8 @@ public class SequentialIterationExample {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_BEFORE)
-    public static void beforeHook(final Context context) {
-        final var fixture = new SequentialIterationExample(context.require(INDEX, Integer.class));
+    private static void beforeHook(final Context context) {
+        final var fixture = new SequentialIterationExample(context.require(INDEX));
         context.put(FIXTURE, fixture);
         fixture.before();
     }
@@ -102,9 +97,8 @@ public class SequentialIterationExample {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST)
-    public static void testHook(final Context context) {
-        context.require(FIXTURE, SequentialIterationExample.class).test();
+    private static void testHook(final Context context) {
+        context.require(FIXTURE).test();
     }
 
     /**
@@ -112,9 +106,8 @@ public class SequentialIterationExample {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_AFTER)
-    public static void afterHook(final Context context) {
-        context.find(FIXTURE, SequentialIterationExample.class).ifPresent(SequentialIterationExample::after);
+    private static void afterHook(final Context context) {
+        context.find(FIXTURE).ifPresent(SequentialIterationExample::after);
     }
 
     /**
@@ -122,8 +115,7 @@ public class SequentialIterationExample {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_VALIDATE)
-    public static void validateHook(final Context context) {
+    private static void validateHook(final Context context) {
         validate();
     }
 

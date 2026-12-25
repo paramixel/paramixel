@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
@@ -39,8 +40,7 @@ import org.paramixel.api.support.RetryPolicy;
  */
 public class RetryTest2 {
 
-    private static final String ID_PROBE = "probe";
-    private static final String ID_VALIDATE = "validate";
+    private static final Key<String> PROBE = Key.of("probe", String.class);
 
     private static final AtomicInteger attempts = new AtomicInteger();
 
@@ -63,15 +63,15 @@ public class RetryTest2 {
     public static Task factory() {
         attempts.set(0);
 
-        return Sequential.builder(RetryTest2.class, "retry-example")
+        return Sequential.builder("retry-example")
                 .independent()
                 .step(Sequential.builder("flaky")
                         .retry(RetryPolicy.builder()
                                 .maxAttempts(4)
                                 .backoff(Backoff.exponential(Duration.ofMillis(10), Duration.ofMillis(80)))
                                 .build())
-                        .step(ID_PROBE))
-                .step(ID_VALIDATE)
+                        .step("probe", RetryTest2::probe))
+                .step("validate", RetryTest2::validate)
                 .build();
     }
 
@@ -80,13 +80,12 @@ public class RetryTest2 {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_PROBE)
-    public static void probe(final Context context) {
+    private static void probe(final Context context) {
         final var attempt = attempts.incrementAndGet();
         if (attempt < 4) {
             throw FailException.fail("flaky failure on attempt " + attempt);
         }
-        context.put("probe", "passed on attempt " + attempt);
+        context.put(PROBE, "passed on attempt " + attempt);
     }
 
     /**
@@ -94,8 +93,7 @@ public class RetryTest2 {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_VALIDATE)
-    public static void validate(final Context context) {
+    private static void validate(final Context context) {
         assertThat(attempts.get()).isEqualTo(4);
     }
 }

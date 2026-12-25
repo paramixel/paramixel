@@ -65,7 +65,7 @@ public class StatusAccumulatorBenchmark {
             for (var i = 0; i < size; i++) {
                 statuses.add(
                         switch (i % 3) {
-                            case 0 -> Status.PASSED;
+                            case 0 -> Status.passed();
                             case 1 -> Status.skipped("skipped");
                             default -> Status.failed("failed");
                         });

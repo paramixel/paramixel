@@ -25,6 +25,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import nonapi.org.paramixel.ConfigurationFactory;
+import nonapi.org.paramixel.ConfigurationSupport;
 import nonapi.org.paramixel.compiler.PlanCompiler;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -112,14 +113,15 @@ class ConfigurationTest {
     @Test
     void directRunsRejectBlankRunnerFlagsBeforeCallbacksOrBuilderWork() {
         final var configuration = Configuration.of(Map.of(Configuration.FAILURE_ON_SKIP, " "));
-        final var builder = Sequential.builder("invalid configuration").bind("value", new Object() {
+        final var valueKey = Key.of("value", Object.class);
+        final var builder = Sequential.builder("invalid configuration").bind(valueKey, new Object() {
             @Override
             public String toString() {
                 throw new AssertionError("must validate before building");
             }
         });
         final var task = Sequential.builder("invalid configuration")
-                .step("work", () -> {
+                .step("work", context -> {
                     throw new AssertionError("must validate before callbacks");
                 })
                 .build();
@@ -128,7 +130,7 @@ class ConfigurationTest {
                 .configuration(configuration)
                 .build()) {
             assertThat(configuration.getBoolean(Configuration.FAILURE_ON_SKIP)).hasValue(false);
-            assertThat(Configuration.parseBoolean("treu")).isFalse();
+            assertThat(ConfigurationSupport.parseBoolean("treu")).isFalse();
             assertThatThrownBy(() -> runner.run(task))
                     .isInstanceOf(ConfigurationException.class)
                     .hasMessageContaining(Configuration.FAILURE_ON_SKIP);
@@ -141,19 +143,21 @@ class ConfigurationTest {
     @Test
     @DisplayName("pool keys follow the documented naming rule")
     void poolKeys() {
-        assertThat(Configuration.poolKey("environments")).isEqualTo("paramixel.parallelism.environments");
-        assertThat(Configuration.poolKey(Pool.named("p").name())).isEqualTo("paramixel.parallelism.p");
+        assertThat(ConfigurationSupport.poolKey("environments")).isEqualTo("paramixel.parallelism.environments");
+        assertThat(ConfigurationSupport.poolKey(Pool.named("p").name())).isEqualTo("paramixel.parallelism.p");
     }
 
     @Test
     @DisplayName("runner pool overrides take precedence over configuration")
     void poolPrecedence() {
-        final var definition =
-                Parallel.builder("root", Pool.named("p")).step("work", () -> {}).build();
+        final var definition = Parallel.builder("root")
+                .pool(Pool.named("p"))
+                .step("work", context -> {})
+                .build();
         final var configuration = Configuration.of(Map.of("paramixel.parallelism.p", "1"));
 
-        final var fromConfiguration = new PlanCompiler(configuration, Map.of()).compile(definition);
-        final var fromOverride = new PlanCompiler(configuration, Map.of(Pool.named("p"), 7)).compile(definition);
+        final var fromConfiguration = new PlanCompiler(configuration, Map.of(), 0L).compile(definition);
+        final var fromOverride = new PlanCompiler(configuration, Map.of(Pool.named("p"), 7), 0L).compile(definition);
 
         assertThat(fromConfiguration.poolCapacities()).containsEntry("p", 1);
         assertThat(fromOverride.poolCapacities()).containsEntry("p", 7);
@@ -162,10 +166,13 @@ class ConfigurationTest {
     @Test
     @DisplayName("processor-relative pool expressions resolve to at least one")
     void coresExpressions() {
-        final var definition =
-                Parallel.builder("root", Pool.named("p")).step("work", () -> {}).build();
+        final var definition = Parallel.builder("root")
+                .pool(Pool.named("p"))
+                .step("work", context -> {})
+                .build();
         for (String expression : new String[] {"@cores", "@cores*2", "@cores/2", "@cores*1000"}) {
-            final var plan = new PlanCompiler(Configuration.of(Map.of("paramixel.parallelism.p", expression)), Map.of())
+            final var plan = new PlanCompiler(
+                            Configuration.of(Map.of("paramixel.parallelism.p", expression)), Map.of(), 0L)
                     .compile(definition);
             assertThat(plan.poolCapacities().get("p")).isPositive();
         }
@@ -177,12 +184,14 @@ class ConfigurationTest {
         assumeThat(Runtime.getRuntime().availableProcessors())
                 .as("overflow needs at least two processors")
                 .isGreaterThanOrEqualTo(2);
-        final var definition =
-                Parallel.builder("root", Pool.named("p")).step("work", () -> {}).build();
+        final var definition = Parallel.builder("root")
+                .pool(Pool.named("p"))
+                .step("work", context -> {})
+                .build();
         // cores * operand exceeds Long.MAX_VALUE for any core count of two or more.
         final var expression = "@cores*" + (Long.MAX_VALUE / 2 + 1);
 
-        final var plan = new PlanCompiler(Configuration.of(Map.of("paramixel.parallelism.p", expression)), Map.of())
+        final var plan = new PlanCompiler(Configuration.of(Map.of("paramixel.parallelism.p", expression)), Map.of(), 0L)
                 .compile(definition);
 
         assertThat(plan.poolCapacities()).containsEntry("p", Integer.MAX_VALUE);
@@ -191,10 +200,13 @@ class ConfigurationTest {
     @Test
     @DisplayName("an invalid pool capacity fails compilation with a repair hint")
     void invalidPoolCapacity() {
-        final var definition =
-                Parallel.builder("root", Pool.named("p")).step("work", () -> {}).build();
+        final var definition = Parallel.builder("root")
+                .pool(Pool.named("p"))
+                .step("work", context -> {})
+                .build();
 
-        assertThatThrownBy(() -> new PlanCompiler(Configuration.of(Map.of("paramixel.parallelism.p", "zero")), Map.of())
+        assertThatThrownBy(() -> new PlanCompiler(
+                                Configuration.of(Map.of("paramixel.parallelism.p", "zero")), Map.of(), 0L)
                         .compile(definition))
                 .isInstanceOf(CompilationException.class)
                 .hasMessageContaining("POOL_INVALID")
@@ -208,11 +220,11 @@ class ConfigurationTest {
                 .listener(Listener.NOOP)
                 .configuration(Configuration.of(Map.of("paramixel.unexpectedSetting", "2")))
                 .build()
-                .run(Sequential.builder("root").step("work", () -> {}).build());
+                .run(Sequential.builder("root").step("work", context -> {}).build());
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(result.diagnostics())
-                .anySatisfy(diagnostic -> assertThat(diagnostic)
+                .anySatisfy(diagnostic -> assertThat(diagnostic.toString())
                         .contains("Unknown Paramixel configuration key")
                         .contains("paramixel.unexpectedSetting"));
     }
@@ -226,7 +238,7 @@ class ConfigurationTest {
                 .build();
 
         assertThatThrownBy(() -> invalid.run(
-                        Sequential.builder("root").step("work", () -> {}).build()))
+                        Sequential.builder("root").step("work", context -> {}).build()))
                 .isInstanceOf(ConfigurationException.class)
                 .hasMessageContaining(Configuration.LISTENER_DRAIN_TIMEOUT_MILLIS);
 
@@ -234,11 +246,11 @@ class ConfigurationTest {
                 .listener(Listener.NOOP)
                 .configuration(Configuration.of(Map.of(Configuration.LISTENER_DRAIN_TIMEOUT_MILLIS, "1000")))
                 .build()
-                .run(Sequential.builder("root").step("work", () -> {}).build());
+                .run(Sequential.builder("root").step("work", context -> {}).build());
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(result.diagnostics())
-                .noneMatch(diagnostic -> diagnostic.contains("Unknown Paramixel configuration key"));
+                .noneMatch(diagnostic -> diagnostic.toString().contains("Unknown Paramixel configuration key"));
     }
 
     @Test
@@ -248,8 +260,8 @@ class ConfigurationTest {
                 .listener(Listener.NOOP)
                 .configuration(Configuration.of(Map.of(Configuration.SHUTDOWN_GRACE_MILLIS, "3000000000")))
                 .build()
-                .run(Sequential.builder("root").step("work", () -> {}).build());
+                .run(Sequential.builder("root").step("work", context -> {}).build());
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
     }
 }

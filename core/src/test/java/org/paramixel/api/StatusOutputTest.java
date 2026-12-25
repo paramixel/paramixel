@@ -43,7 +43,7 @@ class StatusOutputTest {
     private static final String PREFIX = "[PARAMIXEL] ";
 
     private static final Pattern LABEL_LINE =
-            Pattern.compile("^\\[PARAMIXEL\\] (PASS|FAIL|SKIP|ABORT|CANCEL|PEND|RUN|warn)\\s{1,}.*");
+            Pattern.compile("^\\[PARAMIXEL\\] (PASS|FAIL|SKIP|ABORT|CANCEL|warn)\\s{1,}.*");
 
     private List<String> run(final Task definition) {
         final var buffer = new ByteArrayOutputStream();
@@ -56,15 +56,16 @@ class StatusOutputTest {
     @Test
     @DisplayName("status lines are not indented and start with an unpadded short label")
     void statusLinesAreLeftAlignedWithoutPadding() {
-        final var definition = Parallel.builder("root", Pool.named("p"))
-                .step("pass", () -> {})
-                .step("skip", () -> {
+        final var definition = Parallel.builder("root")
+                .pool(Pool.named("p"))
+                .step("pass", context -> {})
+                .step("skip", context -> {
                     throw SkipException.skip("not applicable");
                 })
-                .step("abort", () -> {
+                .step("abort", context -> {
                     throw AbortException.abort("assumption");
                 })
-                .step("fail", () -> {
+                .step("fail", context -> {
                     throw new IllegalStateException("boom");
                 })
                 .build();
@@ -79,7 +80,7 @@ class StatusOutputTest {
             assertThat(line).startsWith(PREFIX);
             final var rest = line.substring(PREFIX.length());
             final var label = rest.substring(0, rest.indexOf(' '));
-            assertThat(label).isIn("PASS", "FAIL", "SKIP", "ABORT", "CANCEL", "PEND", "RUN", "warn");
+            assertThat(label).isIn("PASS", "FAIL", "SKIP", "ABORT", "CANCEL", "warn");
             assertThat(rest.charAt(label.length())).isEqualTo(' ');
         }
         final var labels = statusLines.stream()
@@ -94,8 +95,9 @@ class StatusOutputTest {
     @Test
     @DisplayName("terminal status lines end with the elapsed time in milliseconds")
     void terminalLinesCarryElapsedTime() {
-        final var definition =
-                Sequential.builder("root").step("slow", () -> Thread.sleep(15L)).build();
+        final var definition = Sequential.builder("root")
+                .step("slow", context -> Thread.sleep(15L))
+                .build();
 
         final var lines = run(definition);
 
@@ -110,7 +112,7 @@ class StatusOutputTest {
     @DisplayName("failures keep the reason after the elapsed time")
     void failureLinesCarryElapsedAndReason() {
         final var definition = Sequential.builder("root")
-                .step("failing", () -> {
+                .step("failing", context -> {
                     throw new IllegalStateException("boom");
                 })
                 .build();
@@ -129,40 +131,40 @@ class StatusOutputTest {
     @DisplayName("summary tree draws children under connectors at the left margin")
     void summaryTreeUsesConnectors() {
         final var definition = Sequential.builder("group")
-                .step(Sequential.builder("parent").step("child", () -> {}).build())
-                .step("sibling", () -> {})
+                .step(Sequential.builder("parent").step("child", context -> {}).build())
+                .step("sibling", context -> {})
                 .build();
 
         final var lines = run(definition);
 
-        assertThat(lines).anyMatch(line -> isTreeLine(line, "group \\(sequential\\) PASS \\(\\d+ ms\\)"));
-        assertThat(lines).anyMatch(line -> isTreeLine(line, "├─ parent \\(sequential\\) PASS \\(\\d+ ms\\)"));
+        assertThat(lines).anyMatch(line -> isTreeLine(line, "group PASS \\(\\d+ ms\\)"));
+        assertThat(lines).anyMatch(line -> isTreeLine(line, "├─ parent PASS \\(\\d+ ms\\)"));
         assertThat(lines).anyMatch(line -> isTreeLine(line, "│  └─ child PASS \\(\\d+ ms\\)"));
         assertThat(lines).anyMatch(line -> isTreeLine(line, "└─ sibling PASS \\(\\d+ ms\\)"));
     }
 
     @Test
-    @DisplayName("only tasks that schedule children carry a mode suffix")
-    void onlyTasksThatScheduleChildrenCarryAModeSuffix() {
+    @DisplayName("the summary tree carries no mode suffix")
+    void treeCarriesNoModeSuffix() {
         final var definition =
-                Sequential.builder("group").step("leaf", () -> {}).build();
+                Sequential.builder("group").step("leaf", context -> {}).build();
 
         final var lines = run(definition);
 
-        assertThat(lines).anyMatch(line -> isTreeLine(line, "group \\(sequential\\) PASS \\(\\d+ ms\\)"));
+        assertThat(lines).anyMatch(line -> isTreeLine(line, "group PASS \\(\\d+ ms\\)"));
         assertThat(lines).anyMatch(line -> isTreeLine(line, "└─ leaf PASS \\(\\d+ ms\\)"));
-        assertThat(lines).noneMatch(line -> line.contains("leaf (sequential)"));
-        assertThat(lines).noneMatch(line -> line.contains("leaf (parallel)"));
+        assertThat(lines).noneMatch(line -> line.contains("(sequential)"));
+        assertThat(lines).noneMatch(line -> line.contains("(parallel)"));
     }
 
     @Test
-    @DisplayName("a retried task keeps its mode suffix in the summary")
-    void retriedTaskKeepsItsModeSuffix() {
+    @DisplayName("a retried task keeps its attempt history in the summary")
+    void retriedTaskKeepsAttemptHistory() {
         final var attempts = new AtomicInteger();
         final var definition = Sequential.builder("root")
                 .step(Sequential.builder("retried")
                         .retry(RetryPolicy.attempts(2))
-                        .step("probe", () -> {
+                        .step("probe", context -> {
                             if (attempts.incrementAndGet() < 2) {
                                 throw new IllegalStateException("not yet");
                             }
@@ -171,10 +173,8 @@ class StatusOutputTest {
 
         final var lines = run(definition);
 
-        assertThat(lines).anyMatch(line -> isTreeLine(line, "root \\(sequential\\) PASS \\(\\d+ ms\\)"));
-        assertThat(lines)
-                .anyMatch(line ->
-                        isTreeLine(line, "└─ retried \\(sequential\\) PASS \\(\\d+ ms\\) — 2 attempts, 1 failed"));
+        assertThat(lines).anyMatch(line -> isTreeLine(line, "root PASS \\(\\d+ ms\\)"));
+        assertThat(lines).anyMatch(line -> isTreeLine(line, "└─ retried PASS \\(\\d+ ms\\) — 2 attempts, 1 failed"));
         assertThat(lines).anyMatch(line -> isTreeLine(line, "   └─ probe PASS \\(\\d+ ms\\)"));
     }
 
@@ -185,7 +185,7 @@ class StatusOutputTest {
         final var definition = Sequential.builder("root")
                 .step(Sequential.builder("retried")
                         .retry(RetryPolicy.attempts(3))
-                        .step("probe", () -> {
+                        .step("probe", context -> {
                             if (attempts.incrementAndGet() < 3) {
                                 throw new IllegalStateException("not yet");
                             }
@@ -205,7 +205,8 @@ class StatusOutputTest {
     @Test
     @DisplayName("run footer uses the same short label")
     void footerUsesShortLabel() {
-        final var definition = Sequential.builder("root").step("pass", () -> {}).build();
+        final var definition =
+                Sequential.builder("root").step("pass", context -> {}).build();
 
         final var lines = run(definition);
 
@@ -217,11 +218,26 @@ class StatusOutputTest {
     @DisplayName("footers tolerate a wall clock that stepped backwards during the run")
     void footersTolerateBackwardClockStep() {
         final var startedAt = Instant.parse("2026-01-01T00:00:10Z");
-        final var result = Result.builder()
-                .runId("clock-step")
-                .status(Status.PASSED, 0, true)
-                .timings(startedAt, startedAt.minusSeconds(5))
-                .build();
+        final var result = new nonapi.org.paramixel.execution.ResultImpl(
+                "clock-step",
+                Status.passed(),
+                0,
+                true,
+                startedAt,
+                startedAt.minusSeconds(5),
+                null,
+                List.of(),
+                List.of(),
+                Map.of(),
+                null,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0);
         final var configuration = Configuration.of(Map.of(Configuration.ANSI, "false"));
         final var buffer = new ByteArrayOutputStream();
         final var out = new PrintStream(buffer, true, StandardCharsets.UTF_8);
@@ -253,7 +269,8 @@ class StatusOutputTest {
     @Test
     @DisplayName("the summary header is a bracketed title separated from the run footer by a rule")
     void summaryHeaderIsSeparatedFromFooterByRule() {
-        final var definition = Sequential.builder("root").step("pass", () -> {}).build();
+        final var definition =
+                Sequential.builder("root").step("pass", context -> {}).build();
 
         final var lines = run(definition);
 
@@ -265,7 +282,7 @@ class StatusOutputTest {
         assertThat(lines.get(footer + 1)).isEqualTo(titleRule);
         assertThat(lines.get(footer + 2)).isEqualTo(PREFIX + "Paramixel Summary");
         assertThat(lines.get(footer + 3)).isEqualTo(titleRule);
-        assertThat(lines.get(footer + 4)).startsWith(PREFIX + "root (sequential) PASS");
+        assertThat(lines.get(footer + 4)).startsWith(PREFIX + "root PASS");
     }
 
     private static boolean isTreeLine(final String line, final String tree) {

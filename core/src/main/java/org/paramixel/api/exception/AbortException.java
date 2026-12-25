@@ -21,7 +21,7 @@ import nonapi.org.paramixel.support.Arguments;
 
 /**
  * Signals that a task's assumption or precondition did not hold, so it should be marked
- * {@link org.paramixel.api.Status.Kind#ABORTED} instead of executed or failed.
+ * {@link org.paramixel.api.Outcome#ABORTED} instead of executed or failed.
  *
  * <p>An abort is distinct from a deliberate {@link SkipException} (the task chose not to run) and from a
  * {@link FailException} (the task ran and its assertion did not hold). The runtime records the occurrence as
@@ -45,7 +45,7 @@ public final class AbortException extends ParamixelException {
      * @throws NullPointerException if {@code message} is {@code null}
      * @throws IllegalArgumentException if {@code message} is blank
      */
-    public AbortException(final String message) {
+    private AbortException(final String message) {
         super(Objects.requireNonNull(message, "message is null"));
         Arguments.requireNonBlank(message, "message is blank");
     }
@@ -58,7 +58,7 @@ public final class AbortException extends ParamixelException {
      * @throws NullPointerException if {@code message} or {@code cause} is {@code null}
      * @throws IllegalArgumentException if {@code message} is blank
      */
-    public AbortException(final String message, final Throwable cause) {
+    private AbortException(final String message, final Throwable cause) {
         super(Objects.requireNonNull(message, "message is null"), Objects.requireNonNull(cause, "cause is null"));
         Arguments.requireNonBlank(message, "message is blank");
     }

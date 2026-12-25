@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
@@ -34,12 +35,7 @@ import org.paramixel.api.Task;
  */
 public class SetUpTearDownLifecycleTest {
 
-    private static final String ID_SET_UP = "setUp";
-    private static final String ID_TEST_ONE = "testOne";
-    private static final String ID_TEST_TWO = "testTwo";
-    private static final String ID_TEAR_DOWN = "tearDown";
-
-    private static final String FIXTURE = "fixture";
+    private static final Key<SetUpTearDownLifecycleTest> FIXTURE = Key.of("fixture", SetUpTearDownLifecycleTest.class);
 
     private static final int EXPECTED_TEST_COUNT = 2;
 
@@ -65,11 +61,11 @@ public class SetUpTearDownLifecycleTest {
     public static Task factory() {
         resetCounts();
 
-        return Sequential.builder(SetUpTearDownLifecycleTest.class, "SetUpTearDownLifecycleTest")
-                .before(ID_SET_UP)
-                .step(ID_TEST_ONE)
-                .step(ID_TEST_TWO)
-                .after(ID_TEAR_DOWN)
+        return Sequential.builder("SetUpTearDownLifecycleTest")
+                .before("setUp", SetUpTearDownLifecycleTest::setUp)
+                .step("testOne", SetUpTearDownLifecycleTest::runTestOne)
+                .step("testTwo", SetUpTearDownLifecycleTest::runTestTwo)
+                .after("tearDown", SetUpTearDownLifecycleTest::tearDown)
                 .build();
     }
 
@@ -78,8 +74,7 @@ public class SetUpTearDownLifecycleTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_SET_UP)
-    public static void setUp(final Context context) {
+    private static void setUp(final Context context) {
         final var fixture = new SetUpTearDownLifecycleTest();
         context.put(FIXTURE, fixture);
         fixture.setUp();
@@ -115,9 +110,8 @@ public class SetUpTearDownLifecycleTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST_ONE)
-    public static void runTestOne(final Context context) {
-        context.require(FIXTURE, SetUpTearDownLifecycleTest.class).testOne();
+    private static void runTestOne(final Context context) {
+        context.require(FIXTURE).testOne();
     }
 
     /**
@@ -125,9 +119,8 @@ public class SetUpTearDownLifecycleTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST_TWO)
-    public static void runTestTwo(final Context context) {
-        context.require(FIXTURE, SetUpTearDownLifecycleTest.class).testTwo();
+    private static void runTestTwo(final Context context) {
+        context.require(FIXTURE).testTwo();
     }
 
     /**
@@ -135,9 +128,8 @@ public class SetUpTearDownLifecycleTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEAR_DOWN)
-    public static void tearDown(final Context context) {
-        context.find(FIXTURE, SetUpTearDownLifecycleTest.class).ifPresent(SetUpTearDownLifecycleTest::tearDown);
+    private static void tearDown(final Context context) {
+        context.find(FIXTURE).ifPresent(SetUpTearDownLifecycleTest::tearDown);
     }
 
     /**

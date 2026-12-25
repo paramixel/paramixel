@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import nonapi.org.paramixel.support.Policies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.paramixel.api.support.Backoff;
@@ -50,7 +51,7 @@ class RetryRepeatTest {
                                 .maxAttempts(3)
                                 .backoff(Backoff.fixed(Duration.ofMillis(5)))
                                 .build())
-                        .step("probe", () -> {
+                        .step("probe", context -> {
                             if (attempts.incrementAndGet() < 3) {
                                 throw new IllegalStateException("not yet");
                             }
@@ -61,13 +62,13 @@ class RetryRepeatTest {
         final var retried = result.root().orElseThrow().children().get(0);
 
         assertThat(attempts).hasValue(3);
-        assertThat(retried.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(retried.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(retried.children()).hasSize(3);
         assertThat(retried.children())
-                .allSatisfy(attempt -> assertThat(attempt.kind()).isEqualTo(TaskResult.Kind.ATTEMPT));
-        assertThat(retried.children().get(0).status().kind()).isEqualTo(Status.Kind.FAILED);
-        assertThat(retried.children().get(2).status().kind()).isEqualTo(Status.Kind.PASSED);
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+                .allSatisfy(attempt -> assertThat(attempt.nodeType()).isEqualTo(TaskResult.NodeType.ATTEMPT));
+        assertThat(retried.children().get(0).status().outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(retried.children().get(2).status().outcome()).isEqualTo(Outcome.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
     }
 
     @Test
@@ -77,7 +78,7 @@ class RetryRepeatTest {
         final Task definition = Sequential.builder("root")
                 .step(Sequential.builder("retried")
                         .retry(RetryPolicy.attempts(3))
-                        .step("probe", () -> {
+                        .step("probe", context -> {
                             attempts.incrementAndGet();
                             throw new IllegalStateException("always fails");
                         }))
@@ -87,7 +88,7 @@ class RetryRepeatTest {
         final var retried = result.root().orElseThrow().children().get(0);
 
         assertThat(attempts).hasValue(3);
-        assertThat(retried.status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(retried.status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(retried.children()).hasSize(3);
         assertThat(result.exitCode()).isEqualTo(1);
     }
@@ -99,7 +100,7 @@ class RetryRepeatTest {
         final AtomicInteger maxRunning = new AtomicInteger();
         final Task definition = Sequential.builder("retried")
                 .retry(RetryPolicy.attempts(3))
-                .step("probe", () -> {
+                .step("probe", context -> {
                     final var current = running.incrementAndGet();
                     maxRunning.accumulateAndGet(current, Math::max);
                     try {
@@ -124,15 +125,15 @@ class RetryRepeatTest {
                 .step(Sequential.builder("canceled")
                         .retry(RetryPolicy.builder()
                                 .maxAttempts(3)
-                                .retryOn(Status.Kind.FAILED, Status.Kind.SKIPPED)
+                                .retryOn(Outcome.FAILED, Outcome.SKIPPED)
                                 .build())
-                        .step("probe", attempts::incrementAndGet))
+                        .step("probe", context -> attempts.incrementAndGet()))
                 .build();
 
         final var result = run(definition);
 
         assertThat(attempts).hasValue(1);
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
     }
 
     @Test
@@ -140,20 +141,21 @@ class RetryRepeatTest {
     void throwingUntilPredicateFailsTask() {
         final AtomicInteger iterations = new AtomicInteger();
         final Task definition = Sequential.builder("root")
-                .repeat(
-                        "repeated",
-                        repeat -> repeat.maxIterations(3)
+                .step(Sequential.builder("repeated")
+                        .repeat(RepeatPolicy.builder()
+                                .maxIterations(3)
                                 .until((context, status) -> {
                                     throw new IllegalStateException("predicate boom");
                                 })
-                                .step("work", iterations::incrementAndGet))
+                                .build())
+                        .step("work", context -> iterations.incrementAndGet()))
                 .build();
 
         final var result = run(definition);
         final var repeated = result.root().orElseThrow().children().get(0);
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.FAILED);
-        assertThat(repeated.status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(repeated.status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(iterations).hasValue(1);
         assertThat(repeated.children()).hasSize(1);
         assertThat(repeated.children().get(0).failures())
@@ -164,50 +166,44 @@ class RetryRepeatTest {
     @DisplayName("FAIL-16: a repeat until-predicate runs on a worker thread and stops the repetition")
     void untilPredicateRunsOnWorkerThread() {
         final List<String> threads = Collections.synchronizedList(new ArrayList<>());
+        final var checks = new AtomicInteger();
         final Task definition = Sequential.builder("root")
-                .repeat(
-                        "repeated",
-                        repeat -> repeat.maxIterations(5)
+                .step(Sequential.builder("repeated")
+                        .repeat(RepeatPolicy.builder()
+                                .maxIterations(5)
                                 .until((context, status) -> {
                                     threads.add(Thread.currentThread().getName());
-                                    return context.attempt() >= 2;
+                                    return checks.incrementAndGet() >= 2;
                                 })
-                                .step("work", () -> {}))
+                                .build())
+                        .step("work", context -> {}))
                 .build();
 
         final var result = run(definition);
         final var repeated = result.root().orElseThrow().children().get(0);
 
-        assertThat(repeated.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(repeated.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(repeated.children()).hasSize(2);
         assertThat(threads).hasSize(2).allMatch(name -> name.startsWith("paramixel-worker-"));
     }
 
     @Test
-    @DisplayName("FAIL-14: repeat untilPassed stops on the first passing iteration")
-    void repeatUntilPassed() {
-        final AtomicInteger iterations = new AtomicInteger();
+    @DisplayName("FAIL-14: RepeatPolicy.times runs a fixed iteration count with no stop predicate")
+    void repeatTimesRunsFixedIterations() {
+        final var iterations = new AtomicInteger();
         final Task definition = Sequential.builder("root")
-                .repeat(
-                        "poll",
-                        repeat -> repeat.maxIterations(5)
-                                .untilPassed()
-                                .delay(Backoff.fixed(Duration.ofMillis(1)))
-                                .step("probe", () -> {
-                                    if (iterations.incrementAndGet() < 3) {
-                                        throw new IllegalStateException("not ready");
-                                    }
-                                }))
+                .step(Sequential.builder("poll")
+                        .repeat(RepeatPolicy.times(4))
+                        .step("probe", context -> iterations.incrementAndGet()))
                 .build();
 
         final var result = run(definition);
         final var repeated = result.root().orElseThrow().children().get(0);
 
-        assertThat(iterations).hasValue(3);
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
-        assertThat(repeated.children()).hasSize(3);
-        assertThat(repeated.children().get(0).status().kind()).isEqualTo(Status.Kind.FAILED);
-        assertThat(repeated.children().get(2).status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(iterations).hasValue(4);
+        assertThat(result.attemptCount()).isEqualTo(4);
+        assertThat(repeated.status().isPassed()).isTrue();
+        assertThat(repeated.children()).hasSize(4);
     }
 
     @Test
@@ -215,46 +211,62 @@ class RetryRepeatTest {
     void repeatRunsAllIterations() {
         final AtomicInteger iterations = new AtomicInteger();
         final Task definition = Sequential.builder("root")
-                .repeat(
-                        "replay",
-                        repeat -> repeat.maxIterations(3).step("probe", () -> {
-                            if (iterations.incrementAndGet() == 2) {
-                                throw new IllegalStateException("second iteration fails");
-                            }
-                        }))
+                .step(Sequential.builder("replay").repeat(RepeatPolicy.times(3)).step("probe", context -> {
+                    if (iterations.incrementAndGet() == 2) {
+                        throw new IllegalStateException("second iteration fails");
+                    }
+                }))
                 .build();
 
         final var result = run(definition);
 
         assertThat(iterations).hasValue(3);
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(result.root().orElseThrow().children().get(0).children()).hasSize(3);
+    }
+
+    @Test
+    @DisplayName("repeat on a Parallel runs its children twice")
+    void repeatOnParallelRunsChildrenTwice() {
+        final var iterations = new AtomicInteger();
+        final Task definition = Parallel.builder("parallel-repeat")
+                .parallelism(2)
+                .repeat(RepeatPolicy.times(2))
+                .step("work", context -> iterations.incrementAndGet())
+                .build();
+
+        final var result = run(definition);
+        final var repeated = result.root().orElseThrow();
+
+        assertThat(iterations).hasValue(2);
+        assertThat(result.attemptCount()).isEqualTo(2);
+        assertThat(repeated.status().isPassed()).isTrue();
+        assertThat(repeated.children())
+                .allSatisfy(attempt -> assertThat(attempt.nodeType()).isEqualTo(TaskResult.NodeType.ATTEMPT));
     }
 
     @Test
     @DisplayName("retry triggers are limited to FAILED and SKIPPED; a passing outcome is never retried")
     void retryTriggersAreLimitedToNonSuccessOutcomes() {
-        assertThat(RetryPolicy.RETRYABLE_KINDS).containsExactlyInAnyOrder(Status.Kind.FAILED, Status.Kind.SKIPPED);
-        assertThatThrownBy(() -> RetryPolicy.builder().retryOn(Status.Kind.PASSED))
+        assertThat(Policies.RETRYABLE_OUTCOMES).containsExactlyInAnyOrder(Outcome.FAILED, Outcome.SKIPPED);
+        assertThatThrownBy(() -> RetryPolicy.builder().retryOn(Outcome.PASSED))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("PASSED");
-        assertThatThrownBy(() -> RetryPolicy.builder().retryOn(Status.Kind.FAILED, Status.Kind.PASSED))
+        assertThatThrownBy(() -> RetryPolicy.builder().retryOn(Outcome.FAILED, Outcome.PASSED))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("PASSED");
-        assertThatThrownBy(() -> RetryPolicy.builder().retryOn(Status.Kind.RUNNING))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("RUNNING");
-        assertThatThrownBy(() -> RetryPolicy.builder().retryOn(Status.Kind.ABORTED))
+        assertThatThrownBy(() -> RetryPolicy.builder().retryOn(Outcome.ABORTED))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("ABORTED");
 
         final var policy = RetryPolicy.builder()
                 .maxAttempts(2)
-                .retryOn(Status.Kind.FAILED, Status.Kind.SKIPPED)
+                .retryOn(Outcome.FAILED, Outcome.SKIPPED)
                 .build();
 
-        assertThat(policy.retryOn()).containsExactlyInAnyOrder(Status.Kind.FAILED, Status.Kind.SKIPPED);
-        assertThat(policy.retries(Status.Kind.PASSED)).isFalse();
+        assertThat(policy.retryOn()).containsExactlyInAnyOrder(Outcome.FAILED, Outcome.SKIPPED);
+        assertThat(Policies.retries(policy, Outcome.PASSED)).isFalse();
+        assertThat(Policies.retries(policy, Outcome.FAILED)).isTrue();
     }
 
     @Test
@@ -266,15 +278,15 @@ class RetryRepeatTest {
                 .build();
         final var repeat = RepeatPolicy.builder()
                 .maxIterations(3)
-                .delay(Backoff.fixed(Duration.ofMillis(9)))
+                .backoff(Backoff.fixed(Duration.ofMillis(9)))
                 .build();
 
-        assertThatThrownBy(() -> retry.delayBefore(0)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> retry.delayBefore(1)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> repeat.delayBefore(0)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> repeat.delayBefore(1)).isInstanceOf(IllegalArgumentException.class);
-        assertThat(retry.delayBefore(2)).isEqualTo(Duration.ofMillis(7));
-        assertThat(repeat.delayBefore(2)).isEqualTo(Duration.ofMillis(9));
+        assertThatThrownBy(() -> Policies.delayBefore(retry, 0)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> Policies.delayBefore(retry, 1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> Policies.delayBefore(repeat, 0)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> Policies.delayBefore(repeat, 1)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(Policies.delayBefore(retry, 2)).isEqualTo(Duration.ofMillis(7));
+        assertThat(Policies.delayBefore(repeat, 2)).isEqualTo(Duration.ofMillis(9));
     }
 
     @Test
@@ -293,24 +305,25 @@ class RetryRepeatTest {
     @Test
     @DisplayName("a false condition on one attempt does not leave its skip reason on a later passing attempt")
     void retryDoesNotKeepStaleConditionReason() {
+        final var conditionCalls = new AtomicInteger();
         final Task definition = Sequential.builder("root")
                 .step(Sequential.builder("retried")
                         .retry(RetryPolicy.builder()
                                 .maxAttempts(2)
-                                .retryOn(Status.Kind.SKIPPED)
+                                .retryOn(Outcome.SKIPPED)
                                 .build())
-                        .onlyIf(context -> context.attempt() > 1)
-                        .step("probe", () -> {}))
+                        .onlyIf(context -> conditionCalls.incrementAndGet() > 1)
+                        .step("probe", context -> {}))
                 .build();
 
         final var result = run(definition);
         final var retried = result.root().orElseThrow().children().get(0);
 
-        assertThat(retried.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(retried.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(retried.children()).hasSize(2);
-        assertThat(retried.children().get(0).status().kind()).isEqualTo(Status.Kind.SKIPPED);
+        assertThat(retried.children().get(0).status().outcome()).isEqualTo(Outcome.SKIPPED);
         assertThat(retried.children().get(0).reason()).hasValue("condition was false");
-        assertThat(retried.children().get(1).status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(retried.children().get(1).status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(retried.children().get(1).reason()).isEmpty();
         assertThat(retried.reason()).isEmpty();
     }
@@ -318,14 +331,15 @@ class RetryRepeatTest {
     @Test
     @DisplayName("a retry that fails after a false condition reports no skip reason")
     void retryFailureAfterFalseConditionHasNoSkipReason() {
+        final var conditionCalls = new AtomicInteger();
         final Task definition = Sequential.builder("root")
                 .step(Sequential.builder("retried")
                         .retry(RetryPolicy.builder()
                                 .maxAttempts(2)
-                                .retryOn(Status.Kind.FAILED, Status.Kind.SKIPPED)
+                                .retryOn(Outcome.FAILED, Outcome.SKIPPED)
                                 .build())
-                        .onlyIf(context -> context.attempt() > 1)
-                        .step("probe", () -> {
+                        .onlyIf(context -> conditionCalls.incrementAndGet() > 1)
+                        .step("probe", context -> {
                             throw new IllegalStateException("boom");
                         }))
                 .build();
@@ -333,25 +347,25 @@ class RetryRepeatTest {
         final var result = run(definition);
         final var retried = result.root().orElseThrow().children().get(0);
 
-        assertThat(retried.status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(retried.status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(retried.reason()).isEmpty();
     }
 
     @Test
     @DisplayName("a repeat whose earlier iteration decides the outcome keeps that iteration's skip reason")
     void repeatKeepsReasonOfDecidingIteration() {
+        final var conditionCalls = new AtomicInteger();
         final Task definition = Sequential.builder("root")
-                .repeat(
-                        "repeated",
-                        repeat -> repeat.maxIterations(2)
-                                .onlyIf(context -> context.attempt() > 1)
-                                .step("probe", () -> {}))
+                .step(Sequential.builder("repeated")
+                        .repeat(RepeatPolicy.times(2))
+                        .onlyIf(context -> conditionCalls.incrementAndGet() > 1)
+                        .step("probe", context -> {}))
                 .build();
 
         final var result = run(definition);
         final var repeated = result.root().orElseThrow().children().get(0);
 
-        assertThat(repeated.status().kind()).isEqualTo(Status.Kind.SKIPPED);
+        assertThat(repeated.status().outcome()).isEqualTo(Outcome.SKIPPED);
         assertThat(repeated.reason()).hasValue("condition was false");
         assertThat(repeated.children().get(1).reason()).isEmpty();
     }

@@ -39,7 +39,7 @@ public final class BetaFixture {
     @Paramixel.Tag("beta")
     @Paramixel.TaskFactory
     public static SequentialBuilder factory() {
-        return Sequential.builder(BetaFixture.class, "beta").tags("beta").step("run");
+        return Sequential.builder("beta").tags("beta").step("run", BetaFixture::run);
     }
 
     /**
@@ -47,8 +47,7 @@ public final class BetaFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         DiscoveryFixtures.RECORDED.add("beta");
     }
 }

@@ -48,11 +48,9 @@ import org.paramixel.api.Configuration;
  * untagged classes are kept. "Everything not claimed by another lane" is therefore
  * {@code excludeTagPattern(Pattern.compile("smoke|slow"))}.
  *
- * <p>Selectors compose with {@link #and(Selector)}. {@link #configured()} is the selector described by the
- * {@code paramixel.match.package.regex}, {@code paramixel.match.class.regex} and {@code paramixel.match.tag.regex}
- * configuration keys; it is a deferred sentinel that a {@link org.paramixel.api.Runner} resolves with its own
- * configuration, so it is the one selector that is only meaningful inside a runner. Use {@link
- * #fromConfiguration(Configuration)} for the resolved form.
+ * <p>Selectors compose with {@link #and(Selector)}. {@link #fromConfiguration(Configuration)} returns the selector
+ * described by the {@code paramixel.match.package.regex}, {@code paramixel.match.class.regex} and
+ * {@code paramixel.match.tag.regex} configuration keys; {@link org.paramixel.api.Runner#run()} uses it directly.
  *
  * <p>This interface is <strong>not for implementation by users</strong>; create selectors with {@link #builder()}.
  */
@@ -65,19 +63,6 @@ public interface Selector {
      */
     static Builder builder() {
         return new Builder();
-    }
-
-    /**
-     * Returns the selector described by the {@code paramixel.match.*} configuration keys.
-     *
-     * <p>This is a deferred sentinel: a runner replaces it with {@link #fromConfiguration(Configuration)}
-     * before discovery, which lets a program call {@code run(Selector.configured())} without holding the
-     * configuration. Every other selector is self-contained.
-     *
-     * @return the configured selector; never {@code null}
-     */
-    static Selector configured() {
-        return ConcreteSelector.configured();
     }
 
     /**

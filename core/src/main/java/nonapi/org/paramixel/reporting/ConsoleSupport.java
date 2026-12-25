@@ -23,6 +23,7 @@ import java.util.Set;
 import nonapi.org.paramixel.support.AnsiColor;
 import nonapi.org.paramixel.support.AnsiDetector;
 import org.paramixel.api.Configuration;
+import org.paramixel.api.Outcome;
 import org.paramixel.api.Status;
 
 /**
@@ -111,37 +112,34 @@ final class ConsoleSupport {
     }
 
     /**
-     * Returns the short, unpadded label of a status kind.
+     * Returns the short, unpadded label of an outcome.
      *
-     * @param kind the status kind; must not be {@code null}
+     * @param outcome the outcome; must not be {@code null}
      * @return the label; never {@code null} or blank
      */
-    static String shortLabel(final Status.Kind kind) {
-        return switch (kind) {
+    static String shortLabel(final Outcome outcome) {
+        return switch (outcome) {
             case PASSED -> "PASS";
             case FAILED -> "FAIL";
             case SKIPPED -> "SKIP";
             case ABORTED -> "ABORT";
             case CANCELED -> "CANCEL";
-            case PENDING -> "PEND";
-            case RUNNING -> "RUN";
         };
     }
 
     /**
-     * Returns the color of a status kind.
+     * Returns the color of an outcome.
      *
-     * @param kind the status kind; must not be {@code null}
+     * @param outcome the outcome; must not be {@code null}
      * @return the color; never {@code null}
      */
-    static AnsiColor colorOf(final Status.Kind kind) {
-        return switch (kind) {
+    static AnsiColor colorOf(final Outcome outcome) {
+        return switch (outcome) {
             case PASSED -> AnsiColor.BOLD_GREEN_TEXT;
             case FAILED -> AnsiColor.BOLD_RED_TEXT;
             case SKIPPED -> AnsiColor.BOLD_YELLOW_TEXT;
             case ABORTED -> AnsiColor.BOLD_ORANGE_TEXT;
             case CANCELED -> AnsiColor.BOLD_GRAY_TEXT;
-            case PENDING, RUNNING -> AnsiColor.BOLD_WHITE_TEXT;
         };
     }
 
@@ -155,17 +153,17 @@ final class ConsoleSupport {
      * @return the possibly colored label; never {@code null}
      */
     String label(final Status status) {
-        return label(status.kind());
+        return label(status.outcome());
     }
 
     /**
-     * Returns the short status label for a kind.
+     * Returns the short status label for an outcome.
      *
-     * @param kind the status kind; must not be {@code null}
+     * @param outcome the outcome; must not be {@code null}
      * @return the possibly colored label; never {@code null}
      */
-    String label(final Status.Kind kind) {
-        return color(colorOf(kind), shortLabel(kind));
+    String label(final Outcome outcome) {
+        return color(colorOf(outcome), shortLabel(outcome));
     }
 
     /**

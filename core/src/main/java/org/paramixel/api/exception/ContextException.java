@@ -26,7 +26,7 @@ import java.util.Objects;
  * or a {@link ClassCastException}.
  *
  * <p>This is a framework exception: it is not a test failure. A hook that catches it is free to recover, which
- * is what {@link org.paramixel.api.Context#find(String, Class)} exists for.
+ * is what {@link org.paramixel.api.Context#find(org.paramixel.api.Key)} exists for.
  */
 public final class ContextException extends ParamixelException {
 

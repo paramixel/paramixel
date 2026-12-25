@@ -38,8 +38,7 @@ public final class NonConfigurationParameterFactoryFixture {
      */
     @Paramixel.TaskFactory
     public static TaskBuilder<?> factory(final String value) {
-        return Sequential.builder(NonConfigurationParameterFactoryFixture.class, "invalid-" + value)
-                .step("run");
+        return Sequential.builder("invalid-" + value).step("run", NonConfigurationParameterFactoryFixture::run);
     }
 
     /**
@@ -47,8 +46,7 @@ public final class NonConfigurationParameterFactoryFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         DiscoveryFixtures.RECORDED.add("non-configuration-parameter");
     }
 }

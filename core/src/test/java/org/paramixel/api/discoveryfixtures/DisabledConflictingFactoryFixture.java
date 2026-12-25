@@ -31,7 +31,7 @@ public final class DisabledConflictingFactoryFixture {
      */
     @Paramixel.Disabled
     @Paramixel.TaskFactory
-    @Paramixel.BeforeAll
+    @Paramixel.BeforeRun
     public static Task factory() {
         throw new AssertionError("disabled factory or hook was invoked");
     }

@@ -22,11 +22,11 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
 import org.paramixel.api.Paramixel;
-import org.paramixel.api.Repeat;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
 import org.paramixel.api.Task;
 import org.paramixel.api.support.Backoff;
+import org.paramixel.api.support.RepeatPolicy;
 
 /**
  * Demonstrates a fixed delay between iterations.
@@ -35,9 +35,6 @@ import org.paramixel.api.support.Backoff;
  * stops a pending delay instead of waiting it out.
  */
 public class LoopWithLinearDelayTest {
-
-    private static final String ID_CHECK = "check";
-    private static final String ID_VALIDATE = "validate";
 
     private static final AtomicInteger iterationCount = new AtomicInteger();
 
@@ -59,12 +56,14 @@ public class LoopWithLinearDelayTest {
     @Paramixel.TaskFactory
     public static Task factory() {
         resetCounts();
-        return Sequential.builder(LoopWithLinearDelayTest.class, "loop-fixed-delay-example")
-                .step(Repeat.builder("poll")
-                        .maxIterations(3)
-                        .delay(Backoff.fixed(Duration.ofMillis(50)))
-                        .step(ID_CHECK))
-                .step(ID_VALIDATE)
+        return Sequential.builder("loop-fixed-delay-example")
+                .step(Sequential.builder("poll")
+                        .repeat(RepeatPolicy.builder()
+                                .maxIterations(3)
+                                .backoff(Backoff.fixed(Duration.ofMillis(50)))
+                                .build())
+                        .step("check", LoopWithLinearDelayTest::check))
+                .step("validate", LoopWithLinearDelayTest::validate)
                 .build();
     }
 
@@ -73,8 +72,7 @@ public class LoopWithLinearDelayTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_CHECK)
-    public static void check(final Context context) {
+    private static void check(final Context context) {
         iterationCount.incrementAndGet();
     }
 
@@ -83,8 +81,7 @@ public class LoopWithLinearDelayTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_VALIDATE)
-    public static void validate(final Context context) {
+    private static void validate(final Context context) {
         assertThat(iterationCount.get()).isEqualTo(3);
     }
 

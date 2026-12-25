@@ -28,11 +28,9 @@ import org.paramixel.api.selector.Selector;
  * Verifies that {@code @Paramixel.Disabled} prevents a factory from being invoked.
  *
  * <p>The disabled factory would fail if it ever ran, so a passing run proves discovery excluded it before invoking any
- * user code — including before id resolution, which only happens when the factory body executes.
+ * user code — discovery skips it before the factory method is invoked.
  */
 public class DisabledTest {
-
-    private static final String ID_SHOULD_NOT_RUN = "should-not-run";
 
     /**
      * Runs discovery in this package and exits the JVM.
@@ -54,8 +52,8 @@ public class DisabledTest {
     @Paramixel.Disabled("covered by discovery skip behavior")
     @Paramixel.TaskFactory
     public static Task factory() {
-        return Sequential.builder(DisabledTest.class, "[scenario]")
-                .step(ID_SHOULD_NOT_RUN)
+        return Sequential.builder("[scenario]")
+                .step("should-not-run", DisabledTest::shouldNotRun)
                 .build();
     }
 
@@ -64,8 +62,7 @@ public class DisabledTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_SHOULD_NOT_RUN)
-    public static void shouldNotRun(final Context context) {
+    private static void shouldNotRun(final Context context) {
         throw FailException.fail("@Paramixel.Disabled factory was invoked");
     }
 }

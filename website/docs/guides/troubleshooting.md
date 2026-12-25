@@ -5,38 +5,46 @@ description: Common failures and the invariant behind them.
 
 # Troubleshooting
 
-## "Parallel pool 'x' has no configured capacity"
+## "Task 'suite': timeout(...) must be called before the first step(...)"
 
-A parallel task names a pool with no capacity. Set `paramixel.parallelism.x` or call
-`Runner.builder().pool(Pool.named("x"), n)`. Discovery itself uses a pool named `discovery`, which defaults to
-`paramixel.parallelism`.
+Builder settings (`before`, `bind`, `onlyIf`, `tags`, `shuffle`, `timeout`, `retry`, `repeat`, `isolated`, `independent`,
+`pool`, `parallelism`) must be called before the first `step(...)`. Move them up the chain so the builder reads in
+execution order; only `after(...)` may be called at any time.
 
-## "Id \"x\" used by step(...) in a definition with no anchor"
+## "Task 'suite': timeout(...) has already been called"
 
-The definition refers to a hook identifier but never names the class that declares it. Root the definition at
-`Sequential.builder(MyTest.class, "name")` — one class literal per definition root, inherited by everything attached below
-it.
+Each setting and each hook slot may be called at most once per builder. Compose several setup or cleanup phases into one
+task, for example `.after(Sequential.builder("cleanup").independent().step("stop-app", ...).step("stop-db", ...))`.
 
-## "Unknown id \"x\" used by step(...)"
+## "Duplicate bind name on task 'suite': environment"
 
-No `@Paramixel.Id("x")` method is declared by the anchor class. Identifiers are class-scoped: inheritance is not
-consulted, so a hook declared in a base class is never resolved and shared behaviour is a plain static delegation.
-
-## "Context entry ... holds X but Y was requested"
-
-`require(name, Type)` checks assignability against the stored value. Use `find(name, Type)` where absence or a different
-type is expected — typically in an `after` hook releasing whatever a partial `before` managed to store.
+A node bound the same key name twice, either with `bind(key, value)` or a `Binder`, or bound two keys with the same name
+and different types. Names must be unique per node. Two keys with the same name on different nodes are allowed and the
+nearest declaration wins.
 
 ## "Pool 'x' is already active on this ancestry path"
 
-Nested groups named the same pool. Use a different pool name for nested groups; the restriction is intentional so a
-capacity change cannot turn a passing plan into a deadlock.
+Nested groups named the same pool. Use a different pool name for nested groups, or leave `pool(...)` off so each
+`Parallel` uses its own anonymous pool. The restriction is intentional so a capacity change cannot turn a passing plan
+into a deadlock.
+
+## "Context entry ... holds X but Y was requested" / `ContextException` on a typed key
+
+`require(key)` and `find(key)` check the stored value against the key's type, and a missing entry fails `require`.
+Use a `Key<T>` whose type matches the stored value, and use `find(key)` where absence is expected — typically in an
+`after` task releasing whatever a partial `before` managed to store.
+
+## `put(...)` or `remove(...)` throws `ContextException`
+
+The key name is declared with `bind` in a visible scope. A binding is a plan parameter and cannot be overridden or
+removed by runtime state. Use a distinct key for runtime state created in a `before` task.
 
 ## Everything is `SKIPPED`
 
 - A dependent sequence stops after the first non-passing child, including `ABORTED` and `SKIPPED`.
 - An `onlyIf(...)` condition evaluated to false.
-- A body failed, so its children were skipped.
+- A `before` task failed, so its children were skipped.
+- A discovery run had `paramixel.failFast=true` and an earlier factory failed.
 
 Inspect the child `reason()` and the parent `phases()`; a skipped child always carries an explicit reason.
 
@@ -48,9 +56,11 @@ interruption (for example, let `InterruptedException` propagate).
 
 ## A listener exception broke reporting but not the test
 
-Listener failures are isolated and recorded as diagnostics. Check `result.diagnostics()` for `listener` entries.
+Listener failures are isolated and recorded as `LISTENER_FAILURE` diagnostics. Check `result.diagnostics()` and the
+`onDiagnostic` callback.
 
 ## Nothing was discovered
 
 `Runner.run()` with no matching `@Paramixel.TaskFactory` reports `SKIPPED` and fails by default
-(`paramixel.failIfNoTests=true`). Check the selector, `@Disabled`, and tag filters.
+(`paramixel.failIfNoTests=true`). Check the selector, `@Disabled`, and tag filters. A factory that returns `null` is an
+explicit skip and is reported with a `FACTORY_SKIPPED` diagnostic.

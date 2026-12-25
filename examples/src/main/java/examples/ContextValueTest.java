@@ -19,24 +19,22 @@ package examples;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
 import org.paramixel.api.Task;
 
 /**
- * Demonstrates two steps exchanging state through the context scope.
+ * Demonstrates two steps exchanging state through the context scope using a typed key.
  *
  * <p>The steps are siblings in a sequential chain, so they share one scope: what {@code setValue} stores is what
  * {@code validate} reads, with no fixture object and no captured variable in between. The value is dropped when the
  * scope ends — the framework does not close anything, it just stops holding the reference.
  */
-public class CustomTaskTest {
+public class ContextValueTest {
 
-    private static final String ID_SET_VALUE = "setValue";
-    private static final String ID_VALIDATE = "validate";
-
-    private static final String VALUE = "value";
+    private static final Key<String> VALUE = Key.of("value", String.class);
 
     /**
      * Runs the factory and exits the JVM.
@@ -54,9 +52,9 @@ public class CustomTaskTest {
      */
     @Paramixel.TaskFactory
     public static Task factory() {
-        return Sequential.builder(CustomTaskTest.class, "CustomTaskTest")
-                .step(ID_SET_VALUE)
-                .step(ID_VALIDATE)
+        return Sequential.builder("ContextValueTest")
+                .step("setValue", ContextValueTest::setValue)
+                .step("validate", ContextValueTest::validate)
                 .build();
     }
 
@@ -65,8 +63,7 @@ public class CustomTaskTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_SET_VALUE)
-    public static void setValue(final Context context) {
+    private static void setValue(final Context context) {
         context.put(VALUE, "set by a step");
     }
 
@@ -75,8 +72,7 @@ public class CustomTaskTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_VALIDATE)
-    public static void validate(final Context context) {
-        assertThat(context.require(VALUE, String.class)).isEqualTo("set by a step");
+    private static void validate(final Context context) {
+        assertThat(context.require(VALUE)).isEqualTo("set by a step");
     }
 }

@@ -26,9 +26,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import nonapi.org.paramixel.RunFlags;
+import nonapi.org.paramixel.compiler.PlanCompiler;
 import org.paramixel.api.Configuration;
+import org.paramixel.api.Diagnostic;
 import org.paramixel.api.Failure;
-import org.paramixel.api.Result;
 import org.paramixel.api.Status;
 import org.paramixel.api.TaskResult;
 
@@ -46,15 +47,15 @@ final class ResultProjector {
     private final Map<String, Integer> poolCapacities;
     private final boolean failureOnSkip;
     private final boolean failureOnAbort;
-    private final Long discoveryShuffleSeed;
+    private final long shuffleSeed;
 
     /**
      * Creates a projector for one run.
      *
      * @param runId the stable run identifier; must not be {@code null}
      * @param configuration the effective configuration; must not be {@code null}
-     * @param poolCapacities the resolved pool capacities; must not be {@code null}
-     * @param discoveryShuffleSeed the discovery shuffle seed to report, or {@code null}
+     * @param poolCapacities the resolved pool capacities, keyed by pool resource id; must not be {@code null}
+     * @param shuffleSeed the single run shuffle seed
      * @param flags the validated run flags
      * @throws NullPointerException if a required argument is {@code null}
      */
@@ -62,7 +63,7 @@ final class ResultProjector {
             final String runId,
             final Configuration configuration,
             final Map<String, Integer> poolCapacities,
-            final Long discoveryShuffleSeed,
+            final long shuffleSeed,
             final RunFlags flags) {
         this.runId = Objects.requireNonNull(runId, "runId is null");
         this.configuration = Objects.requireNonNull(configuration, "configuration is null");
@@ -71,7 +72,7 @@ final class ResultProjector {
                 new LinkedHashMap<>(Objects.requireNonNull(poolCapacities, "poolCapacities is null")));
         this.failureOnSkip = flags.failureOnSkip();
         this.failureOnAbort = flags.failureOnAbort();
-        this.discoveryShuffleSeed = discoveryShuffleSeed;
+        this.shuffleSeed = shuffleSeed;
     }
 
     /**
@@ -84,36 +85,38 @@ final class ResultProjector {
      * @param diagnostics the run-level diagnostics; must not be {@code null}
      * @return the immutable result; never {@code null}
      */
-    Result project(
+    ResultImpl project(
             final OccurrenceState root,
             final boolean quiescent,
             final Instant startedAt,
             final List<Failure> failures,
-            final List<String> diagnostics) {
+            final List<Diagnostic> diagnostics) {
         final var rootResult = root == null ? null : toResult(root);
         final var status = rootResult == null ? Status.skipped("nothing executed") : rootResult.status();
         final var counts = new Counts();
         if (rootResult != null) {
             counts.add(root);
         }
-        return Result.builder()
-                .runId(runId)
-                .status(status, exitCodeFor(status, quiescent), quiescent)
-                .timings(startedAt, Instant.now())
-                .root(rootResult)
-                .failures(failures)
-                .diagnostics(diagnostics)
-                .configurationSummary(configurationSummary())
-                .shuffleSeed(discoveryShuffleSeed)
-                .occurrenceCount(counts.occurrences)
-                .attemptCount(counts.attempts)
-                .passedCount(counts.passed)
-                .failedCount(counts.failed)
-                .skippedCount(counts.skipped)
-                .abortedCount(counts.aborted)
-                .canceledCount(counts.canceled)
-                .timedOutCount(counts.timedOut)
-                .build();
+        return new ResultImpl(
+                runId,
+                status,
+                exitCodeFor(status, quiescent),
+                quiescent,
+                startedAt,
+                Instant.now(),
+                rootResult,
+                failures,
+                diagnostics,
+                configurationSummary(),
+                shuffleSeed,
+                counts.occurrences,
+                counts.attempts,
+                counts.passed,
+                counts.failed,
+                counts.skipped,
+                counts.aborted,
+                counts.canceled,
+                counts.timedOut);
     }
 
     /**
@@ -125,9 +128,9 @@ final class ResultProjector {
      * @return the attempt node; never {@code null}
      */
     TaskResult attemptNode(final OccurrenceState state, final OccurrenceState.Attempt attempt, final Status status) {
-        return TaskResult.builder()
-                .kind(TaskResult.Kind.ATTEMPT)
-                .attemptIndex(attempt.index)
+        return TaskResultImpl.builder()
+                .nodeType(TaskResult.NodeType.ATTEMPT)
+                .attempt(attempt.index)
                 .identity(
                         state.id + "#" + attempt.index,
                         state.compiled.definitionId(),
@@ -138,12 +141,10 @@ final class ResultProjector {
                 .slot(slotOf(state))
                 .tags(state.compiled.tags())
                 .attributes(
-                        state.compiled.mode(),
                         state.compiled.poolName(),
-                        state.compiled.task().exclusiveLock().orElse(null),
-                        state.compiled.shuffleSeed(),
+                        state.compiled.task().isolated().orElse(null),
                         state.compiled.executionOrder())
-                .status(status, attempt.bodyStatus)
+                .status(status)
                 .reason(
                         state.reason != null && state.attemptCount == attempt.index
                                 ? state.reason
@@ -171,7 +172,7 @@ final class ResultProjector {
 
     private TaskResult toResult(final OccurrenceState state) {
         final var attempt = state.attempt;
-        final var builder = TaskResult.builder()
+        final var builder = TaskResultImpl.builder()
                 .identity(
                         state.id,
                         state.compiled.definitionId(),
@@ -182,12 +183,10 @@ final class ResultProjector {
                 .slot(slotOf(state))
                 .tags(state.compiled.tags())
                 .attributes(
-                        state.compiled.mode(),
                         state.compiled.poolName(),
-                        state.compiled.task().exclusiveLock().orElse(null),
-                        state.compiled.shuffleSeed(),
+                        state.compiled.task().isolated().orElse(null),
                         state.compiled.executionOrder())
-                .status(state.status, attempt == null ? null : attempt.bodyStatus)
+                .status(state.status)
                 .reason(finalReason(state))
                 .timedOut(state.timedOut)
                 .timings(
@@ -249,8 +248,8 @@ final class ResultProjector {
     }
 
     /**
-     * Projects the children of one attempt in lifecycle order: the {@code before} subtree, the ordinary children, then
-     * the {@code after} subtree.
+     * Projects the children of one attempt in lifecycle order: the {@code before} task, the ordinary children, then
+     * the {@code after} task.
      *
      * @param attempt the attempt; must not be {@code null}
      * @return the projected children; never {@code null}
@@ -281,12 +280,11 @@ final class ResultProjector {
         if (!quiescent) {
             return 1;
         }
-        return switch (status.kind()) {
+        return switch (status.outcome()) {
             case PASSED -> 0;
             case SKIPPED -> failureOnSkip ? 1 : 0;
             case ABORTED -> failureOnAbort ? 1 : 0;
             case FAILED, CANCELED -> 1;
-            case PENDING, RUNNING -> 1;
         };
     }
 
@@ -300,6 +298,9 @@ final class ResultProjector {
         }
         final var poolSummary = new LinkedHashMap<String, String>();
         for (Map.Entry<String, Integer> entry : poolCapacities.entrySet()) {
+            if (entry.getKey().startsWith(PlanCompiler.ANONYMOUS_POOL_PREFIX)) {
+                continue;
+            }
             poolSummary.put(entry.getKey(), Integer.toString(entry.getValue()));
         }
         if (!poolSummary.isEmpty()) {
@@ -367,15 +368,12 @@ final class ResultProjector {
 
         private void add(final OccurrenceState state) {
             occurrences++;
-            switch (state.status.kind()) {
+            switch (state.status.outcome()) {
                 case PASSED -> passed++;
                 case FAILED -> failed++;
                 case SKIPPED -> skipped++;
                 case ABORTED -> aborted++;
                 case CANCELED -> canceled++;
-                default -> {
-                    // in-flight kinds do not occur in a finished result
-                }
             }
             if (state.timedOut) {
                 timedOut++;

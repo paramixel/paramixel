@@ -16,12 +16,14 @@
 
 package examples.altcontainers.mongodb;
 
+import static examples.altcontainers.mongodb.MongoDBTestEnvironment.ENVIRONMENT;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.mongodb.client.MongoClients;
 import examples.support.Logger;
 import org.bson.Document;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Parallel;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Pool;
@@ -36,12 +38,7 @@ import org.paramixel.api.Task;
  */
 public class MongoDBTest {
 
-    private static final String ID_SET_UP = "setUp";
-    private static final String ID_TEST_INSERT_QUERY = "testInsertAndQuery()";
-    private static final String ID_TEAR_DOWN = "tearDown";
-
-    private static final String ENVIRONMENT = "environment";
-    private static final String FIXTURE = "fixture";
+    private static final Key<MongoDBTest> FIXTURE = Key.of("fixture", MongoDBTest.class);
 
     private static final Logger LOGGER = Logger.createLogger(MongoDBTest.class);
 
@@ -66,13 +63,13 @@ public class MongoDBTest {
      */
     @Paramixel.TaskFactory
     public static Task factory() throws Throwable {
-        final var root = Parallel.builder(MongoDBTest.class, "MongoDBTest", Pool.named("environments"));
+        final var root = Parallel.builder("MongoDBTest").pool(Pool.named("environments"));
         for (final var environment : MongoDBTestEnvironment.createTestEnvironments()) {
             root.step(Sequential.builder(environment.name())
-                    .bind(ENVIRONMENT, environment)
-                    .before(ID_SET_UP)
-                    .step(ID_TEST_INSERT_QUERY)
-                    .after(ID_TEAR_DOWN));
+                    .bind(environment)
+                    .before("setUp", MongoDBTest::setUpHook)
+                    .step("testInsertAndQuery()", MongoDBTest::testInsertAndQueryHook)
+                    .after("tearDown", MongoDBTest::tearDownHook));
         }
         return root.build();
     }
@@ -82,9 +79,8 @@ public class MongoDBTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_SET_UP)
-    public static void setUpHook(final Context context) throws Throwable {
-        final var fixture = new MongoDBTest(context.require(ENVIRONMENT, MongoDBTestEnvironment.class));
+    private static void setUpHook(final Context context) throws Throwable {
+        final var fixture = new MongoDBTest(context.require(ENVIRONMENT));
         context.put(FIXTURE, fixture);
         fixture.setUp();
     }
@@ -94,9 +90,8 @@ public class MongoDBTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST_INSERT_QUERY)
-    public static void testInsertAndQueryHook(final Context context) throws Throwable {
-        context.require(FIXTURE, MongoDBTest.class).testInsertAndQuery();
+    private static void testInsertAndQueryHook(final Context context) throws Throwable {
+        context.require(FIXTURE).testInsertAndQuery();
     }
 
     /**
@@ -104,9 +99,8 @@ public class MongoDBTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEAR_DOWN)
-    public static void tearDownHook(final Context context) {
-        context.find(FIXTURE, MongoDBTest.class).ifPresent(MongoDBTest::tearDown);
+    private static void tearDownHook(final Context context) {
+        context.find(FIXTURE).ifPresent(MongoDBTest::tearDown);
     }
 
     private MongoDBTest(final MongoDBTestEnvironment environment) {

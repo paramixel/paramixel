@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
@@ -115,13 +116,8 @@ public class MixedArgumentTest {
         }
     }
 
-    private static final String ID_SET_UP = "setUp";
-    private static final String ID_TEST_ONE = "testOne";
-    private static final String ID_TEAR_DOWN = "tearDown";
-    private static final String ID_VALIDATE = "validate";
-
-    private static final String ARGUMENT = "argument";
-    private static final String FIXTURE = "fixture";
+    private static final Key<TestArgument> ARGUMENT = Key.of("argument", TestArgument.class);
+    private static final Key<MixedArgumentTest> FIXTURE = Key.of("fixture", MixedArgumentTest.class);
 
     private static final int EXPECTED_ARGUMENT_COUNT = 3;
 
@@ -149,16 +145,16 @@ public class MixedArgumentTest {
     @Paramixel.TaskFactory
     public static Task factory() {
         resetCounts();
-        final var root = Sequential.builder(MixedArgumentTest.class, "MixedArgumentTest");
+        final var root = Sequential.builder("MixedArgumentTest");
         for (final var testArgument :
                 List.of(new StringArgument("paramixel"), new IntegerArgument(42), new PointArgument(new Point(3, 7)))) {
             root.step(Sequential.builder(testArgument.name())
                     .bind(ARGUMENT, testArgument)
-                    .before(ID_SET_UP)
-                    .step(ID_TEST_ONE)
-                    .after(ID_TEAR_DOWN));
+                    .before("setUp", MixedArgumentTest::setUpHook)
+                    .step("testOne", MixedArgumentTest::testOneHook)
+                    .after("tearDown", MixedArgumentTest::tearDownHook));
         }
-        return root.after(ID_VALIDATE).build();
+        return root.after("validate", MixedArgumentTest::validateHook).build();
     }
 
     private MixedArgumentTest(final TestArgument testArgument) {
@@ -170,9 +166,8 @@ public class MixedArgumentTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_SET_UP)
-    public static void setUpHook(final Context context) {
-        final var fixture = new MixedArgumentTest(context.require(ARGUMENT, TestArgument.class));
+    private static void setUpHook(final Context context) {
+        final var fixture = new MixedArgumentTest(context.require(ARGUMENT));
         context.put(FIXTURE, fixture);
         fixture.setUp();
     }
@@ -182,9 +177,8 @@ public class MixedArgumentTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST_ONE)
-    public static void testOneHook(final Context context) {
-        context.require(FIXTURE, MixedArgumentTest.class).testOne();
+    private static void testOneHook(final Context context) {
+        context.require(FIXTURE).testOne();
     }
 
     /**
@@ -192,9 +186,8 @@ public class MixedArgumentTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEAR_DOWN)
-    public static void tearDownHook(final Context context) {
-        context.find(FIXTURE, MixedArgumentTest.class).ifPresent(MixedArgumentTest::tearDown);
+    private static void tearDownHook(final Context context) {
+        context.find(FIXTURE).ifPresent(MixedArgumentTest::tearDown);
     }
 
     /**
@@ -202,8 +195,7 @@ public class MixedArgumentTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_VALIDATE)
-    public static void validateHook(final Context context) {
+    private static void validateHook(final Context context) {
         validate();
     }
 

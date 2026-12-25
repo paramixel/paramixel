@@ -14,21 +14,20 @@
  * limitations under the License.
  */
 
-package nonapi.org.paramixel.authoring;
+package org.paramixel.api;
 
 /**
- * A callback that carries the identifier it was resolved from.
+ * Something that produces a {@link Task}: a built definition or a builder.
  *
- * <p>The engine prefers the identifier over the declaration position when it labels a phase or a failure, so a report
- * shows {@code before[setUp]} rather than {@code before[0]}. A callback with no identifier — a programmatic one — keeps
- * the positional label.
+ * <p>Builders implement this interface by building a snapshot, so a runner accepts a definition or a builder through
+ * one overload, and a discovered factory method may return either.
  */
-public interface IdentifiedHook {
+public interface TaskSource {
 
     /**
-     * Returns the identifier the callback was resolved from.
+     * Returns the immutable task definition.
      *
-     * @return the identifier; never {@code null} or blank
+     * @return the task; never {@code null}
      */
-    String id();
+    Task toTask();
 }

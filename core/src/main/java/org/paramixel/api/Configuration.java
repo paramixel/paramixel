@@ -17,10 +17,8 @@
 package org.paramixel.api;
 
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Function;
 import nonapi.org.paramixel.ConfigurationFactory;
 import org.paramixel.api.exception.ConfigurationException;
 
@@ -80,7 +78,7 @@ import org.paramixel.api.exception.ConfigurationException;
  * how many task callbacks execute at once across every pool, so a capacity above that limit adds no concurrency.
  *
  * <p>An unrecognized key that starts with {@code paramixel.} is reported once through
- * {@link Listener#onWarning(String)} so a typo such as {@code paramixel.parallelism.enviroments} does not fail
+ * {@link Listener#onDiagnostic(Diagnostic)} so a typo such as {@code paramixel.parallelism.enviroments} does not fail
  * silently. Invalid values fail before any test code runs.
  *
  * <p>Typed getters return {@link Optional}. An invalid numeric value throws {@link ConfigurationException}.
@@ -179,55 +177,11 @@ public interface Configuration {
     Optional<Long> getLong(String key);
 
     /**
-     * Returns the value transformed by the supplied function.
-     *
-     * @param <T> the result type
-     * @param key the key; must not be {@code null}
-     * @param transformer the transformer; must not be {@code null}
-     * @return the transformed value, or an empty optional when absent
-     * @throws NullPointerException if any argument is {@code null}
-     * @throws ConfigurationException if the transformer throws
-     */
-    <T> Optional<T> get(String key, Function<String, T> transformer);
-
-    /**
      * Returns all configuration keys present in this configuration.
      *
      * @return the immutable keys; never {@code null}
      */
     Set<String> keySet();
-
-    /**
-     * Parses a Paramixel boolean value.
-     *
-     * @param value the value, or {@code null}
-     * @return {@code true} only when the trimmed value is {@code "true"} ignoring case
-     */
-    static boolean parseBoolean(final String value) {
-        return value != null && "true".equalsIgnoreCase(value.strip());
-    }
-
-    /**
-     * Parses a Paramixel boolean value with a default.
-     *
-     * @param value the value, or {@code null}
-     * @param defaultValue the value to use when {@code value} is {@code null}
-     * @return the parsed value, or {@code defaultValue}
-     */
-    static boolean parseBoolean(final String value, final boolean defaultValue) {
-        return value == null ? defaultValue : parseBoolean(value);
-    }
-
-    /**
-     * Returns the configuration key that sizes the named pool.
-     *
-     * @param pool the pool name; must not be {@code null}
-     * @return {@code paramixel.parallelism.<pool>}; never {@code null}
-     * @throws NullPointerException if {@code pool} is {@code null}
-     */
-    static String poolKey(final String pool) {
-        return PARALLELISM_POOL_PREFIX + Objects.requireNonNull(pool, "pool is null");
-    }
 
     /**
      * Returns the effective default configuration: classpath, then system properties, then defaults.

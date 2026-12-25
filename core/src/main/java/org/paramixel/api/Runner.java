@@ -23,7 +23,6 @@ import java.util.concurrent.ThreadLocalRandom;
 import nonapi.org.paramixel.RunnerImpl;
 import org.paramixel.api.exception.CompilationException;
 import org.paramixel.api.exception.ConfigurationException;
-import org.paramixel.api.exception.ResolverException;
 import org.paramixel.api.selector.Selector;
 
 /**
@@ -32,11 +31,10 @@ import org.paramixel.api.selector.Selector;
  * <p>There is one entry point per intent:
  *
  * <ul>
- *   <li>{@link #run(Task)} executes a definition you built. It performs no discovery, no classpath scan, and runs no
- *       {@code @BeforeAll}/{@code @AfterAll} hooks: the definition is the complete run.</li>
- *   <li>{@link #run(TaskBuilder)} acquires the run slot, builds the definition, and executes it as a direct run.</li>
+ *   <li>{@link #run(TaskSource)} executes a definition or builder you supply. It performs no discovery, no classpath
+ *       scan, and runs no {@code @BeforeRun}/{@code @AfterRun} hooks: the definition is the complete run.</li>
  *   <li>{@link #run(Selector)} discovers factories using exactly the supplied selector and nothing else. A configured
- *       {@code paramixel.match.*} key that the selector does not use is reported as a warning rather than merged
+ *       {@code paramixel.match.*} key that the selector does not use is reported as a diagnostic rather than merged
  *       silently.</li>
  *   <li>{@link #run()} discovers factories using the configured selection.</li>
  * </ul>
@@ -48,13 +46,12 @@ import org.paramixel.api.selector.Selector;
  * <p>{@link #close()} requests cooperative cancellation of an active run and releases long-lived runner resources.
  * During discovery the cancellation request is checked between invocations of factory and run-hook provider methods.
  * If cancellation is observed before the handoff to plan compilation and the current provider returns normally,
- * partial definitions are discarded and the run returns {@link Status#CANCELED} with no root and exit code 1.
+ * partial definitions are discarded and the run returns {@link Status#canceled(String)} with no root and exit code 1.
  * Closing is idempotent, so try-with-resources and an explicit shutdown can both be used.
  *
  * <p>Runner flags are validated before factory invocation or task execution. Malformed flags throw
  * {@link ConfigurationException}. Discovery invokes providers to obtain definitions, which are then compiled before
- * any task callback runs. Definition and plan errors reported by the compiler throw {@link CompilationException}.
- * Invalid provider declarations and other provider invocation failures throw {@link ResolverException}.
+ * any task hook runs. Definition, provider, and plan errors throw {@link CompilationException}.
  *
  * @see Result
  * @see Launcher
@@ -78,31 +75,19 @@ public interface Runner extends AutoCloseable {
     Configuration configuration();
 
     /**
-     * Executes the supplied definition.
+     * Executes the supplied definition or builder.
      *
-     * @param definition the definition; must not be {@code null}
+     * <p>The runner acquires its run slot before snapshotting the source. The resulting task executes directly without
+     * discovery or {@code @BeforeRun}/{@code @AfterRun} hooks.
+     *
+     * @param task the definition or builder; must not be {@code null}
      * @return the result; never {@code null}
-     * @throws NullPointerException if {@code definition} is {@code null}
+     * @throws NullPointerException if {@code task} is {@code null}
      * @throws ConfigurationException if the configuration is invalid
      * @throws CompilationException if the definition or plan is invalid
      * @throws IllegalStateException if this runner is closed or already has a run in progress
      */
-    Result run(Task definition);
-
-    /**
-     * Builds the supplied definition and executes it.
-     *
-     * <p>The runner acquires its run slot before building the definition. The resulting task executes directly without
-     * discovery or {@code @BeforeAll}/{@code @AfterAll} hooks.
-     *
-     * @param definition the definition builder; must not be {@code null}
-     * @return the result; never {@code null}
-     * @throws NullPointerException if {@code definition} is {@code null}
-     * @throws ConfigurationException if the configuration is invalid
-     * @throws CompilationException if the definition or plan is invalid
-     * @throws IllegalStateException if this runner is closed or already has a run in progress
-     */
-    Result run(TaskBuilder<?> definition);
+    Result run(TaskSource task);
 
     /**
      * Discovers factories matching exactly the supplied selector and executes them.
@@ -111,8 +96,7 @@ public interface Runner extends AutoCloseable {
      * @return the result, with no root when no factory contributes a task; never {@code null}
      * @throws NullPointerException if {@code selector} is {@code null}
      * @throws ConfigurationException if the configuration is invalid
-     * @throws ResolverException if discovery or factory validation fails
-     * @throws CompilationException if the discovered definition is invalid
+     * @throws CompilationException if discovery validation or the discovered definition is invalid
      * @throws IllegalStateException if this runner is closed or already has a run in progress
      */
     Result run(Selector selector);
@@ -122,8 +106,7 @@ public interface Runner extends AutoCloseable {
      *
      * @return the result, with no root when no factory contributes a task; never {@code null}
      * @throws ConfigurationException if the configuration is invalid
-     * @throws ResolverException if discovery or factory validation fails
-     * @throws CompilationException if the discovered definition is invalid
+     * @throws CompilationException if discovery validation or the discovered definition is invalid
      * @throws IllegalStateException if this runner is closed or already has a run in progress
      */
     Result run();
@@ -143,7 +126,7 @@ public interface Runner extends AutoCloseable {
         private Listener listener;
         private boolean explicitListener;
         private boolean shuffled;
-        private long shuffleSeed;
+        private Long shuffleSeed;
         private final Map<Pool, Integer> pools = new LinkedHashMap<>();
 
         private Builder() {
@@ -178,8 +161,8 @@ public interface Runner extends AutoCloseable {
         /**
          * Configures the capacity of a named pool.
          *
-         * <p>This override takes precedence over a configured property. A pool that a parallel task names but that is
-         * neither configured here nor by property fails validation before any test code runs.
+         * <p>This override takes precedence over a configured property. A named pool without a configured capacity
+         * uses the effective {@code paramixel.parallelism} value.
          *
          * <p>The capacity is a cap, not a reservation: it bounds how many direct children of parallel tasks hold a
          * permit from this pool at one time, creates no threads, and does not guarantee that many children run
@@ -202,10 +185,11 @@ public interface Runner extends AutoCloseable {
         }
 
         /**
-         * Configures discovery ordering to be shuffled with a seed chosen when the runner is built.
+         * Configures the run shuffle seed to a seed chosen when the runner is built, and enables shuffled discovery
+         * order.
          *
-         * <p>Applies to discovery runs only; a direct definition controls its own shuffle. The chosen seed is reported
-         * in {@link Result#shuffleSeed()} so the order can be reproduced.
+         * <p>The single run seed is reported in {@link Result#shuffleSeed()} and reproduces the same order for every
+         * shuffled task in the run.
          *
          * @return this builder
          */
@@ -216,9 +200,12 @@ public interface Runner extends AutoCloseable {
         }
 
         /**
-         * Configures discovery ordering to be shuffled with the supplied seed.
+         * Configures the run shuffle seed to the supplied seed, and enables shuffled discovery order.
          *
-         * @param seed the seed; the same seed yields the same discovered order
+         * <p>The single run seed is reported in {@link Result#shuffleSeed()} and reproduces the same order for every
+         * shuffled task in the run.
+         *
+         * @param seed the seed; the same seed yields the same shuffle order
          * @return this builder
          */
         public Builder shuffle(final long seed) {

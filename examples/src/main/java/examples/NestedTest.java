@@ -21,9 +21,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.ArrayList;
 import java.util.List;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Parallel;
 import org.paramixel.api.Paramixel;
-import org.paramixel.api.Pool;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
 import org.paramixel.api.SequentialBuilder;
@@ -37,19 +37,11 @@ import org.paramixel.api.Task;
  * execution cannot corrupt either one. That is what replaces a base class with overridable hooks — the hooks are
  * shared, the state is not.
  *
- * <p>A step with a body and its own lifecycle is written as a child group with {@code .body(id)}; the body runs
- * between that group's {@code before} and {@code after} hooks.
+ * <p>A test with its own lifecycle is a child group whose {@code before} and {@code after} hooks wrap the test step.
  */
 public class NestedTest {
 
-    private static final String ID_CREATE = "create";
-    private static final String ID_BEFORE_EACH = "beforeEach";
-    private static final String ID_TEST_ONE = "testOne";
-    private static final String ID_TEST_TWO = "testTwo";
-    private static final String ID_AFTER_EACH = "afterEach";
-    private static final String ID_TEAR_DOWN = "tearDown";
-
-    private static final String FIXTURE = "fixture";
+    private static final Key<Fixture> FIXTURE = Key.of("fixture", Fixture.class);
 
     /**
      * Runs the factory and exits the JVM.
@@ -57,11 +49,7 @@ public class NestedTest {
      * @param args command-line arguments (ignored)
      */
     public static void main(final String[] args) {
-        System.exit(Runner.builder()
-                .pool(Pool.named("examples"), 2)
-                .build()
-                .run(factory())
-                .exitCode());
+        System.exit(Runner.builder().build().run(factory()).exitCode());
     }
 
     /**
@@ -71,7 +59,8 @@ public class NestedTest {
      */
     @Paramixel.TaskFactory
     public static Task factory() {
-        return Parallel.builder(NestedTest.class, "NestedTest", Pool.named("examples"))
+        return Parallel.builder("NestedTest")
+                .parallelism(2)
                 .step(branch("Nested1"))
                 .step(branch("Nested2"))
                 .build();
@@ -80,24 +69,22 @@ public class NestedTest {
     /**
      * Builds one branch: the same hooks, a name of its own, and therefore a scope of its own.
      *
-     * <p>The branch carries no anchor of its own: it is built bottom-up, and the ids resolve against the root's anchor
-     * when the definition is built.
      *
      * @param name the branch name
      * @return the branch definition
      */
     private static SequentialBuilder branch(final String name) {
         return Sequential.builder(name)
-                .before(ID_CREATE)
+                .before("create", NestedTest::create)
                 .step(Sequential.builder("testOne")
-                        .body(ID_TEST_ONE)
-                        .before(ID_BEFORE_EACH)
-                        .after(ID_AFTER_EACH))
+                        .before("beforeEach", NestedTest::beforeEach)
+                        .step("test", NestedTest::testOne)
+                        .after("afterEach", NestedTest::afterEach))
                 .step(Sequential.builder("testTwo")
-                        .body(ID_TEST_TWO)
-                        .before(ID_BEFORE_EACH)
-                        .after(ID_AFTER_EACH))
-                .after(ID_TEAR_DOWN);
+                        .before("beforeEach", NestedTest::beforeEach)
+                        .step("test", NestedTest::testTwo)
+                        .after("afterEach", NestedTest::afterEach))
+                .after("tearDown", NestedTest::tearDown);
     }
 
     /**
@@ -105,8 +92,7 @@ public class NestedTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_CREATE)
-    public static void create(final Context context) {
+    private static void create(final Context context) {
         final var fixture = new Fixture();
         context.put(FIXTURE, fixture);
         fixture.staticSetUp();
@@ -118,9 +104,8 @@ public class NestedTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_BEFORE_EACH)
-    public static void beforeEach(final Context context) {
-        context.require(FIXTURE, Fixture.class).beforeEach();
+    private static void beforeEach(final Context context) {
+        context.require(FIXTURE).beforeEach();
     }
 
     /**
@@ -128,9 +113,8 @@ public class NestedTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST_ONE)
-    public static void testOne(final Context context) {
-        context.require(FIXTURE, Fixture.class).testOne();
+    private static void testOne(final Context context) {
+        context.require(FIXTURE).testOne();
     }
 
     /**
@@ -138,9 +122,8 @@ public class NestedTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST_TWO)
-    public static void testTwo(final Context context) {
-        context.require(FIXTURE, Fixture.class).testTwo();
+    private static void testTwo(final Context context) {
+        context.require(FIXTURE).testTwo();
     }
 
     /**
@@ -148,9 +131,8 @@ public class NestedTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_AFTER_EACH)
-    public static void afterEach(final Context context) {
-        context.require(FIXTURE, Fixture.class).afterEach();
+    private static void afterEach(final Context context) {
+        context.require(FIXTURE).afterEach();
     }
 
     /**
@@ -158,9 +140,8 @@ public class NestedTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEAR_DOWN)
-    public static void tearDown(final Context context) {
-        context.find(FIXTURE, Fixture.class).ifPresent(fixture -> {
+    private static void tearDown(final Context context) {
+        context.find(FIXTURE).ifPresent(fixture -> {
             fixture.tearDown();
             fixture.staticTearDown();
         });

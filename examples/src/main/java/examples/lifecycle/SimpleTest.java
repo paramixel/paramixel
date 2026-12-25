@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
@@ -35,11 +36,7 @@ import org.paramixel.api.Task;
  */
 public class SimpleTest implements AutoCloseable {
 
-    private static final String ID_CREATE = "create";
-    private static final String ID_TEST_ONE = "testOne";
-    private static final String ID_CLOSE = "close";
-
-    private static final String FIXTURE = "fixture";
+    private static final Key<SimpleTest> FIXTURE = Key.of("fixture", SimpleTest.class);
 
     private static final AtomicInteger testCount = new AtomicInteger();
 
@@ -61,10 +58,10 @@ public class SimpleTest implements AutoCloseable {
     public static Task factory() {
         testCount.set(0);
 
-        return Sequential.builder(SimpleTest.class, "SimpleTest")
-                .before(ID_CREATE)
-                .step(ID_TEST_ONE)
-                .after(ID_CLOSE)
+        return Sequential.builder("SimpleTest")
+                .before("create", SimpleTest::create)
+                .step("testOne", SimpleTest::testOne)
+                .after("close", SimpleTest::releaseFixture)
                 .build();
     }
 
@@ -73,8 +70,7 @@ public class SimpleTest implements AutoCloseable {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_CREATE)
-    public static void create(final Context context) {
+    private static void create(final Context context) {
         context.put(FIXTURE, new SimpleTest());
     }
 
@@ -90,9 +86,8 @@ public class SimpleTest implements AutoCloseable {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST_ONE)
-    public static void testOne(final Context context) {
-        context.require(FIXTURE, SimpleTest.class).testOne();
+    private static void testOne(final Context context) {
+        context.require(FIXTURE).testOne();
     }
 
     /**
@@ -100,9 +95,8 @@ public class SimpleTest implements AutoCloseable {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_CLOSE)
-    public static void releaseFixture(final Context context) {
-        context.find(FIXTURE, SimpleTest.class).ifPresent(SimpleTest::close);
+    private static void releaseFixture(final Context context) {
+        context.find(FIXTURE).ifPresent(SimpleTest::close);
     }
 
     @Override

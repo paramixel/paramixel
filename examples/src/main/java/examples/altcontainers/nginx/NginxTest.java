@@ -16,6 +16,7 @@
 
 package examples.altcontainers.nginx;
 
+import static examples.altcontainers.nginx.NginxTestEnvironment.ENVIRONMENT;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import examples.support.Logger;
@@ -24,6 +25,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Parallel;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Pool;
@@ -38,12 +40,7 @@ import org.paramixel.api.Task;
  */
 public class NginxTest {
 
-    private static final String ID_SET_UP = "setUp";
-    private static final String ID_TEST_GET = "testGet()";
-    private static final String ID_TEAR_DOWN = "tearDown";
-
-    private static final String ENVIRONMENT = "environment";
-    private static final String FIXTURE = "fixture";
+    private static final Key<NginxTest> FIXTURE = Key.of("fixture", NginxTest.class);
 
     private static final Logger LOGGER = Logger.createLogger(NginxTest.class);
 
@@ -70,13 +67,13 @@ public class NginxTest {
      */
     @Paramixel.TaskFactory
     public static Task factory() throws Throwable {
-        final var root = Parallel.builder(NginxTest.class, "NginxTest", Pool.named("environments"));
+        final var root = Parallel.builder("NginxTest").pool(Pool.named("environments"));
         for (final var environment : NginxTestEnvironment.createTestEnvironments()) {
             root.step(Sequential.builder(environment.name())
-                    .bind(ENVIRONMENT, environment)
-                    .before(ID_SET_UP)
-                    .step(ID_TEST_GET)
-                    .after(ID_TEAR_DOWN));
+                    .bind(environment)
+                    .before("setUp", NginxTest::setUpHook)
+                    .step("testGet()", NginxTest::testGetHook)
+                    .after("tearDown", NginxTest::tearDownHook));
         }
         return root.build();
     }
@@ -86,9 +83,8 @@ public class NginxTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_SET_UP)
-    public static void setUpHook(final Context context) throws Throwable {
-        final var fixture = new NginxTest(context.require(ENVIRONMENT, NginxTestEnvironment.class));
+    private static void setUpHook(final Context context) throws Throwable {
+        final var fixture = new NginxTest(context.require(ENVIRONMENT));
         context.put(FIXTURE, fixture);
         fixture.setUp();
     }
@@ -98,9 +94,8 @@ public class NginxTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST_GET)
-    public static void testGetHook(final Context context) throws Throwable {
-        context.require(FIXTURE, NginxTest.class).testGet();
+    private static void testGetHook(final Context context) throws Throwable {
+        context.require(FIXTURE).testGet();
     }
 
     /**
@@ -108,9 +103,8 @@ public class NginxTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEAR_DOWN)
-    public static void tearDownHook(final Context context) {
-        context.find(FIXTURE, NginxTest.class).ifPresent(NginxTest::tearDown);
+    private static void tearDownHook(final Context context) {
+        context.find(FIXTURE).ifPresent(NginxTest::tearDown);
     }
 
     private NginxTest(final NginxTestEnvironment environment) {

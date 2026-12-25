@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.paramixel.api.Configuration;
+import org.paramixel.api.Diagnostic;
 import org.paramixel.api.Failure;
 import org.paramixel.api.Listener;
 import org.paramixel.api.PhaseResult;
@@ -47,13 +48,15 @@ import org.paramixel.api.exception.ConfigurationException;
  * test stores at runtime with {@code Context.put} are never reported.
  *
  * <p>The report schema is version {@value #SCHEMA_VERSION}. Version 2 added the per-node {@code parameters} object,
- * the {@code slot} field that marks a {@code before} or {@code after} subtree, and the XML {@code <parameter>}
- * children.
+ * the {@code slot} field that marks a {@code before} or {@code after} task, and the XML {@code <parameter>}
+ * children. Version 3 renamed {@code kind} to {@code nodeType}, {@code lock} to {@code isolated},
+ * {@code attemptIndex} to {@code attempt}, removed the old {@code mode} field, the body-status field, and the per-task
+ * {@code shuffleSeed}, and moved the shuffle seed to the run section.
  */
 public final class ReportFileListener implements Listener {
 
     /** The report schema version written into every structured report. */
-    public static final int SCHEMA_VERSION = 2;
+    public static final int SCHEMA_VERSION = 3;
 
     private static final String HTML_TITLE_END_AND_STYLE = "</title>\n"
             + "<style>body{font-family:sans-serif}table{border-collapse:collapse}"
@@ -128,10 +131,10 @@ public final class ReportFileListener implements Listener {
 
     private static String json(final Result result) {
         final var out = new StringBuilder(1024);
-        out.append("{\n  \"schemaVersion\": 2,\n  \"run\": {\n    \"id\": ")
+        out.append("{\n  \"schemaVersion\": 3,\n  \"run\": {\n    \"id\": ")
                 .append(quote(result.runId()))
                 .append(",\n    \"status\": ")
-                .append(quote(result.status().kind().name()))
+                .append(quote(result.status().outcome().name()))
                 .append(",\n    \"exitCode\": ")
                 .append(result.exitCode())
                 .append(",\n    \"quiescent\": ")
@@ -168,7 +171,7 @@ public final class ReportFileListener implements Listener {
             out.append(quote(entry.getKey())).append(": ").append(quote(entry.getValue()));
         }
         out.append("},\n    \"diagnostics\": ")
-                .append(quoteList(result.diagnostics()))
+                .append(jsonDiagnostics(result.diagnostics()))
                 .append(",\n    \"failures\": ")
                 .append(jsonFailures(result.failures()))
                 .append("\n  },\n  \"root\": ")
@@ -181,8 +184,8 @@ public final class ReportFileListener implements Listener {
 
     private static String jsonNode(final TaskResult node, final boolean superseded, final int attemptTotal) {
         final var out = new StringBuilder(1024);
-        out.append("{\n    \"kind\": ")
-                .append(quote(node.kind().name()))
+        out.append("{\n    \"nodeType\": ")
+                .append(quote(node.nodeType().name()))
                 .append(",\n    \"occurrenceId\": ")
                 .append(quote(node.occurrenceId()))
                 .append(",\n    \"definitionId\": ")
@@ -195,26 +198,18 @@ public final class ReportFileListener implements Listener {
                 .append(quote(node.path()))
                 .append(",\n    \"parameters\": ")
                 .append(jsonParameters(node.parameters()))
-                .append(",\n    \"mode\": ")
-                .append(quote(node.mode().name()))
                 .append(",\n    \"pool\": ")
-                .append(node.poolName().map(ReportFileListener::quote).orElse("null"))
+                .append(node.pool().map(ReportFileListener::quote).orElse("null"))
                 .append(",\n    \"slot\": ")
                 .append(quote(node.slot().name()))
-                .append(",\n    \"lock\": ")
-                .append(node.exclusiveLock().map(ReportFileListener::quote).orElse("null"))
-                .append(",\n    \"shuffleSeed\": ")
-                .append(node.shuffleSeed().map(String::valueOf).orElse("null"))
+                .append(",\n    \"isolated\": ")
+                .append(node.isolated().map(ReportFileListener::quote).orElse("null"))
                 .append(",\n    \"executionOrder\": ")
                 .append(quoteList(node.executionOrder()))
                 .append(",\n    \"status\": ")
-                .append(quote(node.status().kind().name()))
-                .append(",\n    \"bodyStatus\": ")
-                .append(node.bodyStatus()
-                        .map(status -> quote(status.kind().name()))
-                        .orElse("null"))
-                .append(",\n    \"attemptIndex\": ")
-                .append(node.attemptIndex())
+                .append(quote(node.status().outcome().name()))
+                .append(",\n    \"attempt\": ")
+                .append(node.attempt())
                 .append(",\n    \"attemptTotal\": ")
                 .append(attemptTotal)
                 .append(",\n    \"superseded\": ")
@@ -235,7 +230,7 @@ public final class ReportFileListener implements Listener {
                     .append(", \"name\": ")
                     .append(quote(phase.name()))
                     .append(", \"status\": ")
-                    .append(quote(phase.status().kind().name()))
+                    .append(quote(phase.status().outcome().name()))
                     .append('}');
         }
         out.append("],\n    \"failures\": ")
@@ -248,7 +243,7 @@ public final class ReportFileListener implements Listener {
             }
             childFirst = false;
             final var childSuperseded =
-                    child.kind() == TaskResult.Kind.ATTEMPT && child.attemptIndex() < attemptTotalOf(node);
+                    child.nodeType() == TaskResult.NodeType.ATTEMPT && child.attempt() < attemptTotalOf(node);
             out.append(jsonNode(child, childSuperseded, attemptTotalOf(child)));
         }
         out.append("]\n  }");
@@ -257,8 +252,21 @@ public final class ReportFileListener implements Listener {
 
     private static int attemptTotalOf(final TaskResult node) {
         return (int) node.children().stream()
-                .filter(child -> child.kind() == TaskResult.Kind.ATTEMPT)
+                .filter(child -> child.nodeType() == TaskResult.NodeType.ATTEMPT)
                 .count();
+    }
+
+    private static String jsonDiagnostics(final List<Diagnostic> diagnostics) {
+        final var out = new StringBuilder("[");
+        var first = true;
+        for (Diagnostic diagnostic : diagnostics) {
+            if (!first) {
+                out.append(", ");
+            }
+            first = false;
+            out.append(quote(diagnostic.toString()));
+        }
+        return out.append(']').toString();
     }
 
     private static String jsonParameters(final Map<String, String> parameters) {
@@ -340,10 +348,10 @@ public final class ReportFileListener implements Listener {
 
     private static String xml(final Result result) {
         final var out = new StringBuilder(256);
-        out.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<paramixel schemaVersion=\"2\">\n  <run id=\"")
+        out.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<paramixel schemaVersion=\"3\">\n  <run id=\"")
                 .append(escapeXml(result.runId()))
                 .append("\" status=\"")
-                .append(result.status().kind().name())
+                .append(result.status().outcome().name())
                 .append("\" exitCode=\"")
                 .append(result.exitCode())
                 .append("\" quiescent=\"")
@@ -362,14 +370,14 @@ public final class ReportFileListener implements Listener {
             final StringBuilder out, final TaskResult node, final int depth, final boolean superseded) {
         final var indent = "  ".repeat(depth);
         out.append(indent)
-                .append("<task kind=\"")
-                .append(node.kind().name())
+                .append("<task nodeType=\"")
+                .append(node.nodeType().name())
                 .append("\" id=\"")
                 .append(escapeXml(node.occurrenceId()))
                 .append("\" name=\"")
                 .append(escapeXml(node.name()))
                 .append("\" status=\"")
-                .append(node.status().kind().name())
+                .append(node.status().outcome().name())
                 .append("\" slot=\"")
                 .append(node.slot().name())
                 .append('"');
@@ -379,9 +387,9 @@ public final class ReportFileListener implements Listener {
         if (node.timedOut()) {
             out.append(" timedOut=\"true\"");
         }
-        if (node.kind() == TaskResult.Kind.ATTEMPT) {
-            out.append(" attemptIndex=\"")
-                    .append(node.attemptIndex())
+        if (node.nodeType() == TaskResult.NodeType.ATTEMPT) {
+            out.append(" attempt=\"")
+                    .append(node.attempt())
                     .append("\" superseded=\"")
                     .append(superseded)
                     .append('"');
@@ -407,7 +415,8 @@ public final class ReportFileListener implements Listener {
         }
         final var attemptTotal = attemptTotalOf(node);
         for (TaskResult child : node.children()) {
-            final var childSuperseded = child.kind() == TaskResult.Kind.ATTEMPT && child.attemptIndex() < attemptTotal;
+            final var childSuperseded =
+                    child.nodeType() == TaskResult.NodeType.ATTEMPT && child.attempt() < attemptTotal;
             appendXml(out, child, depth + 1, childSuperseded);
         }
         out.append(indent).append("</task>\n");
@@ -479,7 +488,7 @@ public final class ReportFileListener implements Listener {
                 .append(HTML_TITLE_END_AND_STYLE)
                 .append(escape(result.runId()))
                 .append("</h1>\n<p>Status: <strong>")
-                .append(result.status().kind())
+                .append(result.status().outcome())
                 .append("</strong>, exit code ")
                 .append(result.exitCode())
                 .append(", quiescent: ")
@@ -500,12 +509,14 @@ public final class ReportFileListener implements Listener {
                 .append(result.timedOutCount())
                 .append(")</p>\n");
         result.root().ifPresent(root -> {
-            out.append("<table>\n<tr><th>Task</th><th>Kind</th><th>Status</th><th>Reason</th></tr>\n");
+            out.append("<table>\n<tr><th>Task</th><th>Type</th><th>Status</th><th>Reason</th></tr>\n");
             appendHtml(out, root, 0, 0);
             out.append("</table>\n");
         });
-        for (String diagnostic : result.diagnostics()) {
-            out.append("<p class=\"diagnostic\">").append(escape(diagnostic)).append("</p>\n");
+        for (Diagnostic diagnostic : result.diagnostics()) {
+            out.append("<p class=\"diagnostic\">")
+                    .append(escape(diagnostic.toString()))
+                    .append("</p>\n");
         }
         out.append("</body>\n</html>\n");
         return out.toString();
@@ -514,20 +525,20 @@ public final class ReportFileListener implements Listener {
     private static void appendHtml(
             final StringBuilder out, final TaskResult node, final int depth, final int attemptTotal) {
         out.append("<tr class=\"")
-                .append(node.status().kind())
+                .append(node.status().outcome())
                 .append("\"><td>")
                 .append("&nbsp;".repeat(depth * 2))
                 .append(escape(node.name()))
                 .append("</td><td>")
                 .append(
-                        node.kind() == TaskResult.Kind.ATTEMPT && node.attemptIndex() < attemptTotal
+                        node.nodeType() == TaskResult.NodeType.ATTEMPT && node.attempt() < attemptTotal
                                 ? "ATTEMPT (superseded)"
-                                : node.kind()
+                                : node.nodeType()
                                         + (node.slot() == TaskResult.Slot.CHILD
                                                 ? ""
                                                 : " (" + node.slot().name().toLowerCase(Locale.ROOT) + ")"))
                 .append("</td><td>")
-                .append(node.status().kind())
+                .append(node.status().outcome())
                 .append("</td><td>")
                 .append(node.reason().map(ReportFileListener::escape).orElse(""))
                 .append("</td></tr>\n");
@@ -551,12 +562,12 @@ public final class ReportFileListener implements Listener {
     private static String text(final Result result) {
         final var lines = new ArrayList<String>();
         lines.add("Paramixel run " + result.runId());
-        lines.add("status: " + result.status().kind() + " exitCode: " + result.exitCode() + " quiescent: "
+        lines.add("status: " + result.status().outcome() + " exitCode: " + result.exitCode() + " quiescent: "
                 + result.isQuiescent());
         result.root()
                 .ifPresent(root -> lines.addAll(TreeRenderer.renderDetailed(
                         root, new ConsoleSupport(Configuration.of(Map.of("paramixel.ansi", "false"))))));
-        for (String diagnostic : result.diagnostics()) {
+        for (Diagnostic diagnostic : result.diagnostics()) {
             lines.add("diagnostic: " + diagnostic);
         }
         return String.join(System.lineSeparator(), lines) + System.lineSeparator();

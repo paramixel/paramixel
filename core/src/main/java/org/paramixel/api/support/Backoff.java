@@ -37,16 +37,16 @@ import nonapi.org.paramixel.support.Arguments;
  * maximum is configured) and never throws, so a long loop or a high retry count cannot overflow.
  *
  * @see RetryPolicy.Builder#backoff(Backoff)
- * @see RepeatPolicy.Builder#delay(Backoff)
+ * @see RepeatPolicy.Builder#backoff(Backoff)
  */
 public final class Backoff {
 
     private static final Duration NO_MAXIMUM = Duration.ofSeconds(Long.MAX_VALUE);
 
     /**
-     * The kind of schedule.
+     * The strategy of schedule.
      */
-    public enum Kind {
+    public enum Strategy {
 
         /** A constant wait. */
         FIXED,
@@ -58,11 +58,11 @@ public final class Backoff {
         EXPONENTIAL
     }
 
-    private final Kind kind;
+    private final Strategy kind;
     private final Duration base;
     private final Duration maximum;
 
-    private Backoff(final Kind kind, final Duration base, final Duration maximum) {
+    private Backoff(final Strategy kind, final Duration base, final Duration maximum) {
         this.kind = Objects.requireNonNull(kind, "kind is null");
         this.base = Objects.requireNonNull(base, "base is null");
         this.maximum = Objects.requireNonNull(maximum, "maximum is null");
@@ -79,7 +79,7 @@ public final class Backoff {
     public static Backoff fixed(final Duration delay) {
         Objects.requireNonNull(delay, "delay is null");
         Arguments.requireFalse(delay.isNegative(), "delay is negative");
-        return new Backoff(Kind.FIXED, delay, NO_MAXIMUM);
+        return new Backoff(Strategy.FIXED, delay, NO_MAXIMUM);
     }
 
     /**
@@ -95,7 +95,7 @@ public final class Backoff {
     public static Backoff linear(final Duration step) {
         Objects.requireNonNull(step, "step is null");
         Arguments.requireFalse(step.isNegative(), "step is negative");
-        return new Backoff(Kind.LINEAR, step, NO_MAXIMUM);
+        return new Backoff(Strategy.LINEAR, step, NO_MAXIMUM);
     }
 
     /**
@@ -116,15 +116,15 @@ public final class Backoff {
         Arguments.requireFalse(base.isNegative(), "base is negative");
         Arguments.requireFalse(max.isNegative(), "max is negative");
         Arguments.requireTrue(base.compareTo(max) <= 0, "max is shorter than base");
-        return new Backoff(Kind.EXPONENTIAL, base, max);
+        return new Backoff(Strategy.EXPONENTIAL, base, max);
     }
 
     /**
      * Returns the kind of this schedule.
      *
-     * @return the kind; never {@code null}
+     * @return the strategy; never {@code null}
      */
-    public Kind kind() {
+    public Strategy strategy() {
         return kind;
     }
 

@@ -42,15 +42,15 @@ public final class FailFastTriggerFixture {
      */
     @Paramixel.TaskFactory
     public static Task factory() {
-        final var builder = Sequential.builder(FailFastTriggerFixture.class, "trigger");
+        final var builder = Sequential.builder("trigger");
         switch (DiscoveryFixtures.failFastMode) {
-            case "condition" -> builder.onlyIf("never");
+            case "condition" -> builder.onlyIf(FailFastTriggerFixture::never);
             case "timeout" -> builder.timeout(Duration.ofMillis(50));
             default -> {
                 // No extra declaration
             }
         }
-        return builder.step("run").build();
+        return builder.step("run", FailFastTriggerFixture::run).build();
     }
 
     /**
@@ -59,8 +59,7 @@ public final class FailFastTriggerFixture {
      * @param context the execution context
      * @throws InterruptedException if the timeout scenario interrupts the body
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) throws InterruptedException {
+    private static void run(final Context context) throws InterruptedException {
         DiscoveryFixtures.RECORDED.add("trigger");
         switch (DiscoveryFixtures.failFastMode) {
             case "skip" -> throw skip("deliberately skipped");
@@ -79,8 +78,7 @@ public final class FailFastTriggerFixture {
      * @param context the execution context
      * @return {@code false}
      */
-    @Paramixel.Id("never")
-    public static boolean never(final Context context) {
+    private static boolean never(final Context context) {
         return false;
     }
 }

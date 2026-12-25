@@ -7,27 +7,29 @@ description: Fixture ownership, phases, finalization order, and failure preceden
 
 ## Fixture ownership
 
-A fixture is an ordinary object a hook creates and stores in the context. There is no instance type and no factory the
-framework owns: the `before` slot builds it, the steps read it by name, and the `after` slot releases it. Data that
-already exists when the plan is built is declared with `bind` instead, so it is also reported as a plan parameter.
+A fixture is an ordinary object a hook creates and stores in the context under a typed `Key`. There is no instance type
+and no factory the framework owns: the `before` task builds it, the steps read it by key, and the `after` task releases
+it. Data that already exists when the plan is built is declared with `bind` instead, so it is also reported as a plan
+parameter.
 
 ```java
-Sequential.builder(MySuite.class, "scenario")
-    .bind(ENVIRONMENT, environment)
-    .before(ID_START)
-    .step(ID_VERIFY)
-    .after(ID_STOP);
+private static final Key<Environment> ENVIRONMENT = Key.of("environment", Environment.class);
+private static final Key<Scenario> FIXTURE = Key.of("fixture", Scenario.class);
 
-@Paramixel.Id(ID_START)
-public static void start(final Context context) {
-    final var fixture = new Scenario(context.require(ENVIRONMENT, Environment.class));
+Sequential.builder("scenario")
+        .bind(ENVIRONMENT, environment)
+        .before("start", MySuite::start)
+        .step("verify", MySuite::verify)
+        .after("stop", MySuite::stop);
+
+private static void start(final Context context) {
+    final var fixture = new Scenario(context.require(ENVIRONMENT));
     context.put(FIXTURE, fixture);
     fixture.start();
 }
 
-@Paramixel.Id(ID_STOP)
-public static void stop(final Context context) {
-    context.find(FIXTURE, Scenario.class).ifPresent(Scenario::stop);
+private static void stop(final Context context) {
+    context.find(FIXTURE).ifPresent(Scenario::stop);
 }
 ```
 
@@ -35,35 +37,36 @@ public static void stop(final Context context) {
   never share one.
 - Task hooks run only after plan compilation, when the occurrence is admitted. Bound values are rendered when the
   definition is built; discovery providers run before compilation to obtain definitions.
-- An `after` slot uses `find`, so a partially completed `before` cannot mask the original failure.
+- An `after` task uses `find`, so a partially completed `before` task cannot mask the original failure.
 - A `before` hook that throws must clean up objects it acquired but never stored, because Paramixel can only release
   what a later `after` hook can `find`.
 
 ## Phases
 
 ```
-admission → condition → before → body → child group → after → terminal
+admission → condition → before → children (or leaf hook) → after → terminal
 ```
 
 | Situation | Scope | Normal work | After | Terminal |
 | --- | --- | --- | --- | --- |
 | Never admitted | absent | never | never | `SKIPPED`/`CANCELED` with reason |
-| `before` slot fails | present | body/children skipped | runs | failure preserved |
-| Body fails | present | children skipped | runs | failure preserved |
-| Child fails | present | dependent siblings skipped | runs | aggregate |
-| `after` slot fails | present | already settled | — | cleanup failure retained |
+| Condition false | absent | never | never | `SKIPPED` with reason |
+| `before` task fails | present | children skipped | runs | failure preserved |
+| Hook or child fails | present | dependent siblings skipped | runs | aggregate |
+| `after` task fails | present | already settled | — | cleanup failure retained |
 | Success | present | normal | runs | `PASSED` |
 
-A node has one `before` slot and one `after` slot. A slot that holds a subtree runs as an occurrence under its owner:
-the console and report trees show it there with a `before`/`after` marker, and its own children beneath it. The subtree
-is part of the owner's scope chain, so a value it `put`s inside a `Sequential` is visible to the owner's steps, while a
-value written inside a `Parallel` branch stays in that branch.
+A node has one `before` slot and one `after` slot. Each slot is always a task and runs as an occurrence under its
+owner: the console and report trees show it there with a `[before]` or `[after]` marker (`Slot.BEFORE`/`Slot.AFTER` in
+the result), and a subtree slot keeps its own children beneath it. The slot is part of the owner's scope chain, so a
+value it `put`s inside a `Sequential` is visible to the owner's steps, while a value written inside a `Parallel` branch
+stays in that branch.
 
 ## Scope and sharing
 
-- A scope owner is the run root, every direct child of a `parallel` group, and every task carrying `retry` or `repeat`.
-- A bound value is visible from the node that declared it downward, nearest declaration first; a `put` value wins over a
-  `bind` of the same name for the rest of its scope.
+- A scope owner is the run root, every direct child of a `Parallel` group, and every task carrying `retry` or `repeat`.
+- A bound value is visible from the node that declared it downward, nearest declaration first. Bindings are plan
+  parameters: `put` on a bound key name throws `ContextException`, and `remove` cannot delete a binding.
 - A parallel group's children each own a scope, so they never see each other's entries. The fixture decides what is
   thread-safe; Paramixel does not synchronize shared objects.
 - Objects that are not thread-safe belong in separate child scopes or behind `isolated(lockName)`.

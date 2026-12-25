@@ -32,6 +32,9 @@ import java.util.concurrent.TimeUnit;
 import org.altcontainers.api.Container;
 import org.altcontainers.api.Network;
 import org.bson.Document;
+import org.paramixel.api.Binder;
+import org.paramixel.api.Bindings;
+import org.paramixel.api.Key;
 
 /**
  * Manages the lifecycle of a MongoDB container for parameterized integration tests.
@@ -52,7 +55,17 @@ import org.bson.Document;
  *
  * <p>The container is stopped silently on failure during initialization.
  */
-public class MongoDBTestEnvironment implements AutoCloseable {
+public class MongoDBTestEnvironment implements Binder, AutoCloseable {
+
+    /**
+     * The key under which this environment is bound in the plan.
+     */
+    public static final Key<MongoDBTestEnvironment> ENVIRONMENT = Key.of("environment", MongoDBTestEnvironment.class);
+
+    @Override
+    public void bindTo(final Bindings bindings) {
+        bindings.bind(ENVIRONMENT, this);
+    }
 
     /**
      * How long the driver keeps probing for a server that answers commands.

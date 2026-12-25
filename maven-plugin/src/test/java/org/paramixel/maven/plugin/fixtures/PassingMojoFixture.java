@@ -36,8 +36,8 @@ public final class PassingMojoFixture {
      */
     @Paramixel.TaskFactory
     public static Task task() {
-        return Sequential.builder(PassingMojoFixture.class, "mojo-pass")
-                .step("test")
+        return Sequential.builder("mojo-pass")
+                .step("test", PassingMojoFixture::test)
                 .build();
     }
 
@@ -46,8 +46,7 @@ public final class PassingMojoFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("test")
-    public static void test(final Context context) {
+    private static void test(final Context context) {
         // Intentionally empty
     }
 }

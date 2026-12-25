@@ -9,19 +9,21 @@ The public API is `org.paramixel.api`, with sub-packages for exceptions, selecto
 
 | Type | Role |
 | --- | --- |
-| `Task` | The immutable definition: a sealed interface |
-| `Sequential`, `Parallel`, `Repeat` | The three built node types, each with static `builder` factories |
-| `TaskBuilder`, `SequentialBuilder`, `ParallelBuilder`, `RepeatBuilder` | Authoring |
-| `PhaseHook`, `TaskCallback` | A node's `before`/`after` slot and a resolved hook callback |
+| `Task` | The immutable definition: a sealed interface implemented by `Sequential` and `Parallel` |
+| `Sequential`, `Parallel` | The two node kinds, each with a static `builder` factory |
+| `TaskBuilder`, `SequentialBuilder`, `ParallelBuilder` | Authoring |
+| `Hook`, `Condition`, `RepeatCondition` | The functional interfaces a definition refers to as method references or lambdas |
+| `TaskSource` | Anything that produces a `Task`: a built task or a builder |
+| `Key`, `Binder`, `Bindings` | Typed context keys and reusable binding contributors |
 | `Pool` | Logical concurrency budget (a value object) |
-| `Context` | Per-occurrence metadata plus the scope's state store |
+| `Context` | Per-occurrence metadata plus the scope's typed state store |
 | `Configuration` | Typed access to configuration properties |
 | `Runner` | Compile, schedule, report; one run at a time |
-| `Result`, `TaskResult`, `PhaseResult`, `Failure` | Immutable outcome tree |
-| `Status` | Immutable status value; `Status.Kind` is the enum |
-| `ExecutionMode`, `TaskPhase` | Enumerations |
+| `Result`, `TaskResult`, `PhaseResult`, `Failure`, `Diagnostic` | Immutable outcome model |
+| `Outcome`, `Status` | The outcome enum and the immutable status value wrapping it |
+| `TaskPhase` | Lifecycle phases reported by events |
 | `Listener`, `TaskEvent` | Event contract |
-| `Paramixel` | Discovery annotations and `@Paramixel.Id` |
+| `Paramixel` | Discovery annotations: `@TaskFactory`, `@BeforeRun`, `@AfterRun`, `@Priority`, `@Disabled`, `@Tag`, `@Tags` |
 | `Launcher` | CLI entry point that owns `System.exit` |
 | `Version` | The framework version string |
 | `selector.Selector` | Discovery selection |
@@ -31,22 +33,26 @@ The public API is `org.paramixel.api`, with sub-packages for exceptions, selecto
 ## Minimal example
 
 ```java
-SequentialBuilder definition = Sequential.builder(SmokeTest.class, "Smoke tests")
-        .step("ping")
-        .step("version");
+private static final Key<String> BROWSER = Key.of("browser", String.class);
 
-@Paramixel.Id("ping")
-public static void ping(final Context context) {
+@Paramixel.TaskFactory
+public static Task factory() {
+    return Sequential.builder("Smoke tests")
+            .step("ping", SmokeTest::ping)
+            .step("version", SmokeTest::version)
+            .build();
+}
+
+private static void ping(final Context context) {
     // ...
 }
 
-@Paramixel.Id("version")
-public static void version(final Context context) {
+private static void version(final Context context) {
     // ...
 }
 
 try (Runner runner = Runner.builder().build()) {
-    Result result = runner.run(definition);
+    Result result = runner.run(factory());
     System.exit(result.exitCode());
 }
 ```

@@ -73,12 +73,12 @@ public class CompilePlanBenchmark {
 
         @Setup(Level.Trial)
         public void setup() {
-            var builder = Parallel.builder(BenchmarkTree.class, "root", Pool.named("p"));
+            var builder = Parallel.builder("root").pool(Pool.named("p"));
             for (var i = 0; i < size; i++) {
-                builder.step(BenchmarkTree.ID_NOOP);
+                builder.step("noop", BenchmarkTree::noop);
             }
             definition = builder.build();
-            compiler = new PlanCompiler(Configuration.of(Map.of("paramixel.parallelism.p", "8")), Map.of());
+            compiler = new PlanCompiler(Configuration.of(Map.of("paramixel.parallelism.p", "8")), Map.of(), 0L);
         }
     }
 }

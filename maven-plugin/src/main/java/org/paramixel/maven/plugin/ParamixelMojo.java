@@ -42,7 +42,6 @@ import org.paramixel.api.Result;
 import org.paramixel.api.Runner;
 import org.paramixel.api.exception.CompilationException;
 import org.paramixel.api.exception.ConfigurationException;
-import org.paramixel.api.exception.ResolverException;
 import org.paramixel.api.selector.Selector;
 
 /**
@@ -221,12 +220,11 @@ public class ParamixelMojo extends AbstractMojo {
         } catch (ConfigurationException e) {
             throw new MojoExecutionException("Failed to build Paramixel configuration: " + e.getMessage(), e);
         } catch (CompilationException e) {
-            final var diagnostics = String.join("\n", e.diagnostics());
+            final var diagnostics =
+                    e.diagnostics().stream().map(Object::toString).collect(java.util.stream.Collectors.joining("\n"));
             final var message = Objects.toString(e.getMessage(), "Invalid definition or execution plan");
             final var details = message.contains(diagnostics) ? message : message + "\n" + diagnostics;
             throw new MojoExecutionException("Failed to compile Paramixel tests: " + details, e);
-        } catch (ResolverException e) {
-            throw new MojoExecutionException("Failed to resolve Paramixel factories: " + e.getMessage(), e);
         } catch (MojoFailureException | MojoExecutionException e) {
             throw e;
         } catch (Exception e) {
@@ -236,7 +234,7 @@ public class ParamixelMojo extends AbstractMojo {
 
     private void runTests(final ClassLoader testClassLoader) throws MojoExecutionException, MojoFailureException {
         final var configuration = buildConfiguration(testClassLoader);
-        final var selector = buildSelector();
+        final var selector = buildSelector(configuration);
 
         var runner = Runner.builder()
                 .configuration(configuration)
@@ -304,10 +302,11 @@ public class ParamixelMojo extends AbstractMojo {
      * selector resolves {@code paramixel.match.*} from the effective configuration and every configuration layer is
      * honored.
      *
-     * @return the configuration-resolved selector
+     * @param configuration the effective configuration; must not be {@code null}
+     * @return the configuration-resolved selector; never {@code null}
      */
-    Selector buildSelector() {
-        return Selector.configured();
+    Selector buildSelector(final Configuration configuration) {
+        return Selector.fromConfiguration(configuration);
     }
 
     /**

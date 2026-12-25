@@ -75,10 +75,10 @@ public class ChildrenAccessBenchmark {
         @Setup(Level.Trial)
         public void setup() {
             final var children = new ArrayList<Task>();
-            final var builder = Parallel.builder(BenchmarkTree.class, "root", Pool.named("p"));
+            final var builder = Parallel.builder("root").pool(Pool.named("p"));
             for (var i = 0; i < size; i++) {
-                children.add(Sequential.builder(BenchmarkTree.class, "child-" + i)
-                        .step(BenchmarkTree.ID_NOOP)
+                children.add(Sequential.builder("child-" + i)
+                        .step("noop", BenchmarkTree::noop)
                         .build());
             }
             children.forEach(builder::step);

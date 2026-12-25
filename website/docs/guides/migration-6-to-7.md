@@ -1,96 +1,72 @@
 ---
 title: Migrating from 6.x to 7.0
-description: The action API was replaced by one immutable Task definition.
+description: Map 6.x actions and fixtures onto the final 7.0 Task and builder API.
 ---
 
 # Migrating from 6.x to 7.0
 
 Paramixel 7 is a deliberate greenfield refactor. There is no compatibility layer: the old `org.paramixel.api.action`
-package is gone, and keeping two parallel engines would have made behavior ambiguous. This guide maps each concept and
-names the behavior changes that can affect an existing suite.
+package is gone, and keeping two parallel engines would have made behavior ambiguous. This guide maps each concept onto
+the final 7.0 API and names the behavior changes that can affect an existing suite.
 
 ## Concept mapping
 
 | 6.x | 7.0 |
 | --- | --- |
-| `Action` / `Builder` (`org.paramixel.api.action`) | `Task` (definition) and `TaskBuilder` (authoring) |
-| `Step` | A child task with a body |
+| `Action` / `Builder` (`org.paramixel.api.action`) | `Task` (immutable definition) and `TaskBuilder` (authoring) |
+| `Step` | Leaf task: `step("name", MyTest::method)` or a child `Task`/builder |
 | `Sequential.sequential(name)` / `Sequential.builder(name)` | `Sequential.builder(name)` |
-| `Parallel.parallel(name).parallelism(n)` | `Parallel.builder(name, Pool.named("pool"))` with the capacity set by `paramixel.parallelism.pool` or `Runner.Builder.pool` |
-| `Instance.instance(name, supplier)` / `Instance.instance(Type.class)` | `bind` for what exists, `before` + `Context.put` for what is created |
-| `Scope` | Task lifecycle (`before` / `after`) |
-| `Conditional.conditional(name, predicate)` | `onlyIf(id)` on an attached child group |
-| `Loop.loop(name)` | `Repeat.builder(name).maxIterations(n).until(id)` as a `step` |
+| `Parallel.parallel(name).parallelism(n)` | `Parallel.builder(name).parallelism(n)` for an anonymous pool, or `.pool(Pool.named("p"))` for a shared named budget |
+| `Instance.instance(name, supplier)` / `Instance.instance(Type.class)` | `bind(Key, value)` / `bind(Binder)` for what exists; `before` + `Context.put(Key, value)` for what is created |
+| `Scope` | Task lifecycle (`before` / `after` tasks) |
+| `Conditional.conditional(name, predicate)` | `onlyIf(Condition)` on any task |
+| `Loop.loop(name)` | `.repeat(RepeatPolicy)` on any task: bounded iterations with optional `until` and `backoff` |
 | `Timeout` | `timeout(Duration)` on any task |
 | `Isolated` | `isolated(lockName)` on any task |
 | `Retry` / `CleanUp` helpers | `RetryPolicy` / the `after` slot |
-| `Context.instance(Class)` / `Context.withInstance(Class, consumer)` | `Context.require(name, Type)` |
+| `Context.instance(Class)` / `Context.withInstance(Class, consumer)` | `Context.require(Key)` / `Context.find(Key)` with a typed `Key<T>` |
 | `@Paramixel.Factory` | `@Paramixel.TaskFactory` |
-| `Runner.run(Action)` | `Runner.run(Task)` or `Runner.run(TaskBuilder<?>)` |
-| Mutable `Descriptor` | Immutable `Result` / `TaskResult` |
+| `@Paramixel.BeforeAll` / `@AfterAll` | `@Paramixel.BeforeRun` / `@AfterRun` |
+| `@Paramixel.Id` hooks | Method references or lambdas (`Hook`, `Condition`, `RepeatCondition`) |
+| `Runner.run(Action)` | `Runner.run(TaskSource)` — accepts a built `Task` or a builder |
+| Mutable `Descriptor` | Immutable `Result` / `TaskResult` / `PhaseResult` / `Failure` |
 
-## Authoring API (7.0 revision)
+## Authoring in 7.0
 
-If you wrote against an earlier 7.0 alpha, the authoring surface changed: node kinds are types, tree composition is
-`step`, and `before`/`after` are single slots.
+There are two node kinds, `Sequential` and `Parallel`. Every node follows the same grammar:
 
-| Old | New |
-| --- | --- |
-| `Tasks.sequential(…)` / static import `sequential(…)` | `Sequential.builder(…)` |
-| `Tasks.parallel(…)` | `Parallel.builder(…)` |
-| `Tasks.repeat(…)` | `Repeat.builder(…)` |
-| `Tasks.task(…)` | `Sequential.builder(…)` |
-| `.child(x)` | `.step(x)` |
-| `.children(list)` | a loop of `.step(x)` |
-| two or more `.before(a).before(b)` | `.before(Sequential.builder("<descriptive name>").step(a).step(b))` |
-| two or more `.after(a).after(b)` | `.after(Sequential.builder("<descriptive name>").independent().step(b).step(a))` |
-| `@Paramixel.Factory` | `@Paramixel.TaskFactory` |
-| `run(factory().build())` where the factory returns a builder | `run(factory())` |
-| `Task` as a concrete class | `public sealed interface Task permits Sequential, Parallel, Repeat` |
+```
+bind* / settings / before  →  step*  →  after
+```
 
-`build()` now returns the concrete node type, so a helper can declare it:
+`bind`, `before`, and every setting except `after` must precede the first `step(...)`, and each may be called at most
+once per builder. `after(...)` may be called at any time.
 
 ```java
-private static SequentialBuilder scenario(final String name) {
-    return Sequential.builder(MySuite.class, name).before(ID_START).step(ID_VERIFY).after(ID_STOP);
+private static final Key<Environment> ENVIRONMENT = Key.of("environment", Environment.class);
+private static final Key<Scenario> FIXTURE = Key.of("fixture", Scenario.class);
+
+@Paramixel.TaskFactory
+public static Task factory() {
+    return Sequential.builder("scenario")
+            .bind(ENVIRONMENT, environment)
+            .before("set-up", MySuite::setUp)
+            .step("check", MySuite::check)
+            .after("tear-down", MySuite::tearDown)
+            .build();
+}
+
+private static void setUp(final Context context) {
+    final var fixture = new Scenario(context.require(ENVIRONMENT));
+    context.put(FIXTURE, fixture);
+    fixture.start();
 }
 ```
 
-### Composing multiple `before` / `after` tasks
+There is no anchor class and no hook identifier registry: hooks are ordinary methods referenced by method reference
+(or lambda), so the compiler checks them.
 
-A node has exactly one `before` slot and one `after` slot. A second call throws `IllegalStateException` at the call
-site rather than silently replacing or stacking.
-
-- Several setup phases become one subtree, in declaration order:
-  `.before(Sequential.builder("setup").step(setUpDatabase).step(setUpApplication))`.
-- Several cleanup phases become one subtree, keeping the old reverse order and run-all behavior:
-  `.after(Sequential.builder("cleanup").independent().step(tearDownApplication).step(tearDownDatabase))`.
-
-A `Sequential` cleanup subtree is `dependent()` by default, so a failing cleanup step skips the later ones.
-`independent()` is how a cleanup that must always finish declares itself.
-
-### Bound values versus runtime state
-
-`bind` now means exactly one thing: a value that already exists when the plan is built. It is seeded into the node's
-scope before its `before` slot, it may be declared on any node, and it is rendered into report files as a plan
-parameter. A value that only exists while the test runs is created in the `before` slot and stored with
-`Context.put`; runtime entries are never reported.
-
-```java
-Sequential.builder(MySuite.class, "scenario")
-        .bind(ENVIRONMENT, environment)
-        .before(ID_SET_UP)
-        .step(ID_CHECK)
-        .after(ID_TEAR_DOWN);
-
-@Paramixel.Id(ID_SET_UP)
-public static void setUp(final Context context) throws Exception {
-    final var client = Client.start(context.require(ENVIRONMENT, Environment.class));
-    context.put(CLIENT, client);
-}
-```
-
-## Before and after
+### Before and after
 
 ```java
 // 6.x
@@ -102,21 +78,76 @@ Instance.instance("scenario", () -> new Scenario(environment))
                 .after(Step.step("tearDown", Context.withInstance(Scenario.class, Scenario::tearDown))));
 
 // 7.0
-Sequential.builder(MySuite.class, "scenario")
+Sequential.builder("scenario")
         .bind(ENVIRONMENT, environment)
-        .before(ID_SET_UP)
-        .step(ID_CHECK)
-        .after(ID_TEAR_DOWN);
-
-@Paramixel.Id(ID_SET_UP)
-public static void setUp(final Context context) {
-    context.put(FIXTURE, new Scenario(context.require(ENVIRONMENT, Environment.class)));
-}
+        .before("set-up", MySuite::setUp)
+        .step("check", MySuite::check)
+        .after("tear-down", MySuite::tearDown);
 ```
 
-The class literal appears once per definition root; the hooks are ordinary static methods, and each one reads what it
-needs from the context by name. A `before` or `after` slot may also hold a `Task` or a `TaskBuilder`, in which case it
-runs as a subtree that is reported under its owning node.
+A node has exactly one `before` slot and one `after` slot, and each slot holds a task. Several setup or cleanup phases
+become one subtree:
+
+```java
+.before(Sequential.builder("setup")
+        .step("setUpDatabase", MySuite::setUpDatabase)
+        .step("setUpApplication", MySuite::setUpApplication))
+
+.after(Sequential.builder("cleanup")
+        .independent()
+        .step("tearDownApplication", MySuite::tearDownApplication)
+        .step("tearDownDatabase", MySuite::tearDownDatabase))
+```
+
+A `Sequential` cleanup subtree is dependent by default, so a failing cleanup step skips the later ones.
+`independent()` is how a cleanup that must always finish declares itself.
+
+### Bound values versus runtime state
+
+`bind` means exactly one thing: a value that already exists when the plan is built. It is seeded into the node's scope
+before its `before` task, it may be declared on any node, and it is rendered into report files as a plan parameter. A
+value that only exists while the test runs is created in the `before` task and stored with `Context.put(Key, value)`;
+runtime entries are never reported. A `Binder` can contribute several bindings for a reusable fixture:
+
+```java
+public final class EnvironmentFixture implements Binder {
+    public static final Key<EnvironmentFixture> ENVIRONMENT =
+            Key.of("environment", EnvironmentFixture.class);
+
+    @Override
+    public void bindTo(final Bindings bindings) {
+        bindings.bind(ENVIRONMENT, this);
+    }
+}
+
+// factory: .bind(environment)
+```
+
+### Repetition
+
+`Repeat` is no longer a node kind; repetition is a setting on any task:
+
+```java
+Sequential.builder("readiness")
+        .repeat(RepeatPolicy.builder()
+                .maxIterations(5)
+                .until(MySuite::ready)
+                .backoff(Backoff.fixed(Duration.ofMillis(250)))
+                .build())
+        .step("probe", MySuite::probe);
+```
+
+`until` takes a `RepeatCondition` `(Context, Status) -> boolean`. The delay method is `backoff`, matching
+`RetryPolicy`. `RepeatPolicy.times(n)` is shorthand for a fixed count.
+
+### Discovery annotations
+
+- `@Paramixel.TaskFactory`, `@Paramixel.BeforeRun`, and `@Paramixel.AfterRun` methods are `public static`, take no
+  parameters or one `Configuration`, and return a `TaskSource` (a `Task` or any builder). Returning `null` from a
+  factory is an explicit skip reported as a warning.
+- Run hooks may use the same `Configuration` parameter as factories.
+- `@Paramixel.Tag` values on a factory are inherited by the discovered root task's tags after the root's builder tags,
+  skipping duplicates.
 
 ## Behavior changes to review
 
@@ -126,19 +157,30 @@ runs as a subtree that is reported under its owning node.
    `PASSED`, and `paramixel.failureOnSkip` now defaults to `true`.
 3. **`CANCELED` is distinct from `ABORTED`.** A canceled run or timeout-driven stop is `CANCELED`, not an assumption
    abort.
-4. **No implicit `AutoCloseable` closing.** Add an `after` slot that closes the fixture.
-5. **No reflective fixture lookup, and no typed callbacks.** `Context.instance(Class)` is gone, and so are the callback
-   overloads that replaced it: hooks are identified by `@Paramixel.Id` and read state from the context with
-   `require(name, Type)`.
-6. **Pools are required and validated.** An undefined pool fails before execution, same-pool nesting is rejected, and
-   the discovery root uses a `discovery` pool whose capacity defaults to `paramixel.parallelism`.
-7. **Timeouts are cooperative and honest.** A callback that ignores interruption yields
+4. **No implicit `AutoCloseable` closing.** Add an `after` task that closes the fixture.
+5. **No reflective fixture lookup.** `Context.instance(Class)` is gone. Hooks read typed state from the context with
+   `Key<T>`, `require`/`find` check the key's type, and `put` or `remove` on a key name bound by `bind` throws
+   `ContextException` instead of shadowing the plan parameter.
+6. **Pools have anonymous defaults.** A `Parallel` without `pool(...)` gets its own anonymous pool, sized by
+   `parallelism(n)` or `paramixel.parallelism`. A named pool with no configured capacity also defaults to
+   `paramixel.parallelism` (an undefined named pool no longer fails). Same-named nesting on one ancestry path and
+   provable acquisition cycles are still rejected. The discovery root uses a `discovery` pool whose capacity defaults
+   to `paramixel.parallelism`.
+7. **Builder ordering and once-only settings are enforced.** `bind`, `before`, and every setting except `after` must
+   precede the first `step(...)`, and each may be called at most once; violations throw `IllegalStateException`
+   naming the method and task. `step`/`before`/`after` snapshot a `TaskSource` immediately.
+8. **Tags inherit from annotations.** A factory's `@Paramixel.Tag` values are appended to the root task's effective tags
+   after builder `.tags(...)`, skipping duplicates, and are visible in `Context.tags()` and `TaskResult.tags()`.
+9. **Timeouts are cooperative and honest.** A callback that ignores interruption yields
    `result.isQuiescent() == false`, withheld cleanup, and a non-zero exit code.
-8. **`failIfNoTests` defaults to `true`** for CI safety.
-9. **Listener API changed.** `Descriptor` callbacks were replaced by `TaskEvent` and the immutable `Result`. Listener
-   exceptions are isolated and appear in `result.diagnostics()`.
-10. **Report files** are generated from `Result`; schema version 2 adds the per-node `parameters` object and a `slot`
-    field that marks a `before` or `after` subtree. A `Context.put` value is never reported.
+10. **`failIfNoTests` defaults to `true`** for CI safety.
+11. **Listener API changed.** `Descriptor` callbacks were replaced by `TaskEvent`, `Diagnostic`, and the immutable
+    `Result`. `onDiscoveryCompleted(Task)` receives the root only when discovery produced one, and `onDiagnostic`
+    carries a stable code (for example `UNKNOWN_CONFIGURATION_KEY`, `FACTORY_SKIPPED`, `RUN_CANCELED`,
+    `LISTENER_FAILURE`). Listener exceptions are isolated and appear in `result.diagnostics()`.
+12. **Report files use schema version 3.** Reports are generated from `Result`; version 3 carries run-level
+    `shuffleSeed`, per-node `nodeType` (`TASK`/`ATTEMPT`) and `attempt`, `parameters`, `slot`, and `isolated`, and
+    removes the old `mode`, `bodyStatus`, and per-task `shuffleSeed` fields. A `Context.put` value is never reported.
 
 ## Configuration
 
@@ -146,19 +188,26 @@ Existing keys keep their names: `paramixel.parallelism`, `paramixel.ansi`, `para
 `paramixel.failureOnAbort`, `paramixel.failIfNoTests`, `paramixel.failFast`, `paramixel.report.file`,
 `paramixel.match.*`, `paramixel.listener.exclude`. New keys: `paramixel.parallelism.<pool>` (one per named pool),
 `paramixel.workers`, `paramixel.shutdown.graceMillis`, `paramixel.listener.queue.capacity`,
-`paramixel.listener.drainTimeoutMillis`. In 7.0, `paramixel.parallelism` bounds only the discovered root tasks; each
-`Parallel` group takes its capacity from its named pool instead of a `parallelism(n)` call.
+`paramixel.listener.drainTimeoutMillis`. In 7.0, a pool's capacity comes from `Runner.Builder.pool`, then
+`paramixel.parallelism.<name>`, then `paramixel.parallelism`; `Parallel.builder(...).parallelism(n)` sizes only that
+node's anonymous pool.
 
 ## Migration checklist
 
 - Replace every `org.paramixel.api.action` import.
-- Replace `Tasks.*` and the `sequential`/`parallel`/`repeat` static imports with `Sequential.builder`,
-  `Parallel.builder`, and `Repeat.builder`.
-- Replace `.child(x)` with `.step(x)`, and `.children(list)` with a loop of `.step(x)`.
-- Collapse repeated `.before(...)`/`.after(...)` calls into one composed subtree each.
-- Rename `@Paramixel.Factory` to `@Paramixel.TaskFactory`, and let the factory return a `TaskBuilder<?>` so a `main`
-  method can call `run(factory())`.
-- Convert `Instance.instance(...)` to a `before` slot that builds the fixture and stores it with `Context.put`, and keep
-  `bind` for objects that already exist.
-- Review dependent sequences that relied on abort continuation.
+- Replace `Sequential.sequential`/`Parallel.parallel` with `Sequential.builder`/`Parallel.builder`.
+- Replace `.child(x)` with `.step(x)`, `.body(x)` with a child step or a task subtree, and collapse repeated
+  `.before(...)`/`.after(...)` calls into one composed task each.
+- Replace `.parallelism(n)` calls on old `Parallel` builders with `.parallelism(n)` on `ParallelBuilder` for an
+  anonymous pool, or `.pool(Pool.named("..."))` when several nodes share a budget.
+- Convert `Loop` and `Repeat` usages to `.repeat(RepeatPolicy)` with `until` and `backoff`.
+- Replace `@Paramixel.Factory` with `@Paramixel.TaskFactory` and rename `@BeforeAll`/`@AfterAll` to
+  `@BeforeRun`/`@AfterRun`.
+- Convert hook identifiers and anchor classes to method references, and replace string context keys with `Key<T>`
+  constants.
+- Convert `Instance.instance(...)` to a `before` task that builds the fixture and stores it with `Context.put`, and
+  keep `bind`/`Binder` for objects that already exist.
+- Move settings and `before` ahead of the first `step(...)`.
+- Review dependent sequences that relied on abort continuation, and review tag-based selection where annotation tags
+  are now inherited.
 - Run the suite and inspect `result.root()` for newly visible `SKIPPED`/`CANCELED` outcomes.

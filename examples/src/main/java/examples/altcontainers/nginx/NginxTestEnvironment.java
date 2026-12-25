@@ -23,6 +23,9 @@ import java.util.List;
 import java.util.Objects;
 import org.altcontainers.api.Container;
 import org.altcontainers.api.Network;
+import org.paramixel.api.Binder;
+import org.paramixel.api.Bindings;
+import org.paramixel.api.Key;
 
 /**
  * Manages the lifecycle of an Nginx container for parameterized integration tests.
@@ -39,7 +42,17 @@ import org.altcontainers.api.Network;
  *
  * <p>The container is stopped silently on failure during initialization.
  */
-public class NginxTestEnvironment implements AutoCloseable {
+public class NginxTestEnvironment implements Binder, AutoCloseable {
+
+    /**
+     * The key under which this environment is bound in the plan.
+     */
+    public static final Key<NginxTestEnvironment> ENVIRONMENT = Key.of("environment", NginxTestEnvironment.class);
+
+    @Override
+    public void bindTo(final Bindings bindings) {
+        bindings.bind(ENVIRONMENT, this);
+    }
 
     private final String dockerImageName;
 

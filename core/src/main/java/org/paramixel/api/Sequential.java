@@ -16,14 +16,12 @@
 
 package org.paramixel.api;
 
-import java.util.Objects;
-
 /**
  * A built sequential task: its direct children run one at a time in resolved order.
  *
  * <p>This is the immutable result of {@link SequentialBuilder#build()}. Only a sequential node carries the
- * failure-continuation policy: {@link #dependent()} is the default, and {@link SequentialBuilder#independent()} selects
- * attempt-every-child instead.
+ * failure-continuation policy: {@link #independent()} is {@code false} by default (dependent), and
+ * {@link SequentialBuilder#independent()} selects attempt-every-child instead.
  *
  * @see SequentialBuilder
  */
@@ -31,25 +29,6 @@ public final class Sequential extends AbstractTask implements Task {
 
     Sequential(final TaskState state) {
         super(state);
-    }
-
-    /**
-     * Starts a sequential builder whose hook identifiers resolve against an anchor class.
-     *
-     * <p>One class literal per definition root; every builder attached below it inherits the anchor, so hooks are
-     * written {@code .before("setUp")} without repeating the class. Referencing an identifier in a definition with no
-     * anchor is an authoring error.
-     *
-     * @param anchor the class that declares the {@code @Paramixel.Id} methods; must not be {@code null}
-     * @param name the task name; must not be blank
-     * @return a sequential builder anchored for id resolution; never {@code null}
-     * @throws NullPointerException if any argument is {@code null}
-     * @throws IllegalArgumentException if {@code name} is blank or longer than 512 characters
-     */
-    public static SequentialBuilder builder(final Class<?> anchor, final String name) {
-        final var builder = new SequentialBuilder(name);
-        builder.anchor(Objects.requireNonNull(anchor, "anchor is null"));
-        return builder;
     }
 
     /**
@@ -62,5 +41,14 @@ public final class Sequential extends AbstractTask implements Task {
      */
     public static SequentialBuilder builder(final String name) {
         return new SequentialBuilder(name);
+    }
+
+    /**
+     * Returns whether every eligible direct child is attempted even after a non-passing sibling.
+     *
+     * @return {@code true} when the sequence is independent; {@code false} for the default dependent policy
+     */
+    public boolean independent() {
+        return state().independent();
     }
 }

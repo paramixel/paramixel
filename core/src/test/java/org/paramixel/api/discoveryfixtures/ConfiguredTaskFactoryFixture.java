@@ -44,8 +44,8 @@ public final class ConfiguredTaskFactoryFixture {
     @Paramixel.TaskFactory
     public static Task factory(final Configuration configuration) {
         final var suffix = configuration.getString(SUFFIX_KEY).orElse("unset");
-        return Sequential.builder(ConfiguredTaskFactoryFixture.class, "configured-" + suffix)
-                .step("run")
+        return Sequential.builder("configured-" + suffix)
+                .step("run", ConfiguredTaskFactoryFixture::run)
                 .build();
     }
 
@@ -54,8 +54,7 @@ public final class ConfiguredTaskFactoryFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         DiscoveryFixtures.RECORDED.add("configured-task");
     }
 }

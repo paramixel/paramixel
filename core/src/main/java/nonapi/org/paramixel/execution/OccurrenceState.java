@@ -19,11 +19,12 @@ package nonapi.org.paramixel.execution;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import nonapi.org.paramixel.compiler.CompiledOccurrence;
-import org.paramixel.api.ExecutionMode;
 import org.paramixel.api.Failure;
+import org.paramixel.api.Key;
 import org.paramixel.api.PhaseResult;
 import org.paramixel.api.Status;
 import org.paramixel.api.TaskResult;
@@ -46,7 +47,6 @@ final class OccurrenceState {
         ADMITTED,
         CONDITION,
         BEFORE,
-        BODY,
         CHILDREN,
         AFTER,
         TERMINAL
@@ -62,7 +62,7 @@ final class OccurrenceState {
     final boolean discoveryRoot;
 
     Stage stage = Stage.NEW;
-    Status status = Status.PENDING;
+    Status status;
     // The occurrence-level reason: a timeout, a cancellation, or a never-admitted skip. A reason that belongs to one
     // attempt (a false condition) lives in Attempt.reason, so it cannot leak into a later attempt's outcome.
     String reason;
@@ -251,7 +251,7 @@ final class OccurrenceState {
             return false;
         }
         final var task = compiled.task();
-        return parent.compiled.task().mode() == ExecutionMode.PARALLEL
+        return parent.compiled.parallel()
                 || task.retry().isPresent()
                 || task.repeat().isPresent();
     }
@@ -283,11 +283,9 @@ final class OccurrenceState {
      * Finds a context entry in this scope or an enclosing scope, nearest first.
      *
      * @param name the entry name; must not be {@code null}
-     * @return the value, or {@code null}
+     * @return the entry, or {@code null}
      */
-    Object findContextEntry(final String name) {
-        // A runtime entry wins over a plan parameter of the same name, so a hook can override a bound value for the
-        // rest of its scope and Context.remove(name) reveals the binding again.
+    Entry findEntry(final String name) {
         for (var current = this; current != null; current = current.parent) {
             final var candidate = current.attempt;
             if (candidate != null) {
@@ -300,13 +298,40 @@ final class OccurrenceState {
         // Bindings are read from the immutable plan along the occurrence chain, nearest first, so a descendant's
         // binding shadows an ancestor's only inside its own subtree and never leaks to a sibling.
         for (var current = this; current != null; current = current.parent) {
-            final var value = current.compiled.task().bindings().get(name);
-            if (value != null) {
-                return value;
+            for (Map.Entry<Key<?>, Object> bound :
+                    current.compiled.task().bindings().entrySet()) {
+                if (bound.getKey().name().equals(name)) {
+                    return new Entry(bound.getKey(), bound.getValue());
+                }
             }
         }
         return null;
     }
+
+    /**
+     * Returns whether the name is bound by {@code bind} in the visible scope chain.
+     *
+     * @param name the name; must not be {@code null}
+     * @return {@code true} when a visible binding declares the name
+     */
+    boolean isBoundName(final String name) {
+        for (var current = this; current != null; current = current.parent) {
+            for (Key<?> key : current.compiled.task().bindings().keySet()) {
+                if (key.name().equals(name)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * One typed context entry: the key it was stored under and its value.
+     *
+     * @param key the key; never {@code null}
+     * @param value the value; never {@code null}
+     */
+    record Entry(Key<?> key, Object value) {}
 
     /**
      * Cancellation requested for this occurrence itself; ancestors are consulted through {@link #isCanceled()}.
@@ -346,21 +371,19 @@ final class OccurrenceState {
         final List<Failure> failures = new ArrayList<>();
 
         /**
-         * The occurrence of this attempt's {@code before} subtree, or {@code null} when the slot is absent or holds a
-         * hook.
+         * The occurrence of this attempt's {@code before} task, or {@code null} when the slot is absent.
          */
         OccurrenceState beforeChild;
 
         /**
-         * The occurrence of this attempt's {@code after} subtree, or {@code null} when the slot is absent or holds a
-         * hook.
+         * The occurrence of this attempt's {@code after} task, or {@code null} when the slot is absent.
          */
         OccurrenceState afterChild;
 
         /**
          * The named context entries of the scope this attempt owns.
          */
-        final ConcurrentHashMap<String, Object> context = new ConcurrentHashMap<>();
+        final ConcurrentHashMap<String, Entry> context = new ConcurrentHashMap<>();
 
         /**
          * Set when the attempt finished and its scope was cleared; a later write from an abandoned callback is
@@ -368,7 +391,6 @@ final class OccurrenceState {
          */
         volatile boolean contextClosed;
 
-        Status bodyStatus;
         Status conditionStatus;
         String reason;
         int childCursor;
@@ -392,7 +414,7 @@ final class OccurrenceState {
          * @return the recorded failure; never {@code null}
          */
         Failure fail(final String phase, final String message, final Throwable throwable) {
-            final var failure = Failure.of(phase, message, throwable, failures.isEmpty());
+            final var failure = new FailureImpl(phase, message, throwable, failures.isEmpty());
             failures.add(failure);
             return failure;
         }

@@ -9,36 +9,49 @@ description: Bounded advanced policies with distinct semantics.
 
 | Policy | Purpose | Stop condition |
 | --- | --- | --- |
-| `retry(RetryPolicy)` | Re-attempt a non-success outcome | Attempt limit, non-triggering status |
-| `Repeat.builder(name)` | Intentional replay of a subtree | `maxIterations`, `untilPassed`, predicate |
+| `retry(RetryPolicy)` | Re-attempt a non-success outcome | Attempt limit, non-triggering outcome |
+| `repeat(RepeatPolicy)` | Intentional replay of a task | `maxIterations`, optional `until` predicate |
 
-Both policies require a finite bound between 1 and 10,000: `RetryPolicy.MAX_ATTEMPTS` and
-`RepeatPolicy.MAX_ITERATIONS`. A larger value is rejected as unbounded work.
+Both policies require a finite bound between 1 and 10,000 (`maxAttempts` / `maxIterations`). A larger value is rejected
+as unbounded work. A task may carry `retry` or `repeat`, not both; the compiler rejects that with `RETRY_AND_REPEAT`.
 
-A repeat `until` predicate is user code: it runs on an execution worker after each iteration, like an `onlyIf`
-condition. If it throws, the failure is recorded on that iteration, the task fails, and repetition stops.
+A repeat `until` predicate is a `RepeatCondition`: it runs on an execution worker after each iteration, receiving the
+context and that iteration's `Status`, and returns `true` to stop. If it throws, the failure is recorded on that
+iteration, the task fails, and repetition stops.
 
 ```java
-Sequential.builder(MySuite.class, "flaky")
+Sequential.builder("flaky")
         .retry(RetryPolicy.builder()
                 .maxAttempts(3)
                 .backoff(Backoff.linear(Duration.ofMillis(100)))
                 .build())
-        .step("probe");
+        .step("probe", MySuite::probe);
 ```
 
-- Retry triggers default to `FAILED`, and only `FAILED` and `SKIPPED` are accepted (`RetryPolicy.RETRYABLE_KINDS`).
+```java
+Sequential.builder("readiness")
+        .repeat(RepeatPolicy.builder()
+                .maxIterations(5)
+                .until(MySuite::ready)
+                .backoff(Backoff.fixed(Duration.ofMillis(250)))
+                .build())
+        .step("probe", MySuite::probe);
+```
+
+- Retry triggers default to `FAILED`, and only `FAILED` and `SKIPPED` are accepted by `retryOn(Outcome...)`.
   `PASSED` is rejected so a passing task is never re-run, and `CANCELED` and `ABORTED` are rejected so cancellation and
   assumption failures are not retried automatically.
 - Attempts never overlap.
-- A retried task owns its context scope, so an owned fixture is rebuilt per attempt: the `before` hook runs again and
-  the `after` slot runs between attempts.
-- A successful later attempt passes the task while all attempts remain visible in the result.
+- A retried or repeated task owns its context scope, so an owned fixture is rebuilt per attempt: the `before` task runs
+  again and the `after` task runs between attempts.
+- A successful later retry attempt passes the task while all attempts remain visible in the result as `ATTEMPT` nodes.
+- `RepeatPolicy.times(n)` is shorthand for a fixed count with no predicate and no delay. The delay between iterations
+  is called `backoff`, matching `RetryPolicy`.
 
 ## Timeout
 
 ```java
-Sequential.builder(MySuite.class, "bounded").timeout(Duration.ofSeconds(2)).step("work");
+Sequential.builder("bounded").timeout(Duration.ofSeconds(2)).step("work", MySuite::work);
 ```
 
 The timeout uses a monotonic clock. On expiry the running callback is interrupted, no new work is admitted in the
@@ -52,8 +65,9 @@ The `after` slot is the cleanup mechanism:
 
 - It runs once the node has started, whatever failed before it, and it is a single slot.
 - Several cleanup phases are composed into one subtree:
-  `.after(Sequential.builder("cleanup").independent().step(tearDownB).step(tearDownA))`. A `Sequential` cleanup subtree
-  is `dependent()` by default, so a failing cleanup step skips the later ones; `independent()` makes every step run.
+  `.after(Sequential.builder("cleanup").independent().step("stop-app", MySuite::stopApp).step("stop-db", MySuite::stopDb))`.
+  A `Sequential` cleanup subtree is dependent by default, so a failing cleanup step skips the later ones;
+  `independent()` makes every step run.
 - They are not implicit destructors: a fixture implementing `AutoCloseable` is not closed unless a slot closes it.
 - The original operational failure stays primary; a cleanup failure adds to the occurrence's failures without hiding it.
 - If cancellation interrupts the run, an `after` subtree still runs: finalization is not skipped. A cleanup that hangs is

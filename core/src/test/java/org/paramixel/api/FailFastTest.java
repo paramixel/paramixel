@@ -39,10 +39,10 @@ class FailFastTest {
         final var definition = Sequential.builder("root")
                 .independent()
                 .tags("paramixel.discovery.tasks", "paramixel.structural")
-                .step("fail", () -> {
+                .step("fail", context -> {
                     throw new AssertionError("expected");
                 })
-                .step("next", () -> {});
+                .step("next", context -> {});
 
         try (var runner = Runner.builder()
                 .listener(Listener.NOOP)
@@ -53,8 +53,8 @@ class FailFastTest {
             assertThat(root.tags()).containsExactly("paramixel.discovery.tasks", "paramixel.structural");
             assertThat(root.children()).extracting(TaskResult::path).containsExactly("root > fail", "root > next");
             assertThat(root.children())
-                    .extracting(child -> child.status().kind())
-                    .containsExactly(Status.Kind.FAILED, Status.Kind.PASSED);
+                    .extracting(child -> child.status().outcome())
+                    .containsExactly(Outcome.FAILED, Outcome.PASSED);
         }
     }
 
@@ -110,7 +110,7 @@ class FailFastTest {
     void skippedRootDoesNotStopLaterRoots() {
         final var result = run("skip", true);
 
-        assertThat(factory(result, "trigger").status().kind()).isEqualTo(Status.Kind.SKIPPED);
+        assertThat(factory(result, "trigger").status().outcome()).isEqualTo(Outcome.SKIPPED);
         assertThat(DiscoveryFixtures.RECORDED).contains("follower-1", "follower-2");
     }
 
@@ -119,7 +119,7 @@ class FailFastTest {
     void falseConditionRootDoesNotStopLaterRoots() {
         final var result = run("condition", true);
 
-        assertThat(factory(result, "trigger").status().kind()).isEqualTo(Status.Kind.SKIPPED);
+        assertThat(factory(result, "trigger").status().outcome()).isEqualTo(Outcome.SKIPPED);
         assertThat(DiscoveryFixtures.RECORDED).doesNotContain("trigger").contains("follower-1", "follower-2");
     }
 
@@ -128,7 +128,7 @@ class FailFastTest {
     void abortedRootDoesNotStopLaterRoots() {
         final var result = run("abort", true);
 
-        assertThat(factory(result, "trigger").status().kind()).isEqualTo(Status.Kind.ABORTED);
+        assertThat(factory(result, "trigger").status().outcome()).isEqualTo(Outcome.ABORTED);
         assertThat(DiscoveryFixtures.RECORDED).contains("follower-1", "follower-2");
     }
 
@@ -137,11 +137,11 @@ class FailFastTest {
     void failedRootStopsLaterRoots() {
         final var result = run("fail", true);
 
-        assertThat(factory(result, "trigger").status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(factory(result, "trigger").status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(DiscoveryFixtures.RECORDED).contains("trigger").doesNotContain("follower-1", "follower-2");
         for (String follower : new String[] {"follower-1", "follower-2"}) {
             final var node = factory(result, follower);
-            assertThat(node.status().kind()).isEqualTo(Status.Kind.SKIPPED);
+            assertThat(node.status().outcome()).isEqualTo(Outcome.SKIPPED);
             assertThat(node.reason())
                     .hasValueSatisfying(reason -> assertThat(reason).contains("failFast"));
         }
@@ -152,7 +152,7 @@ class FailFastTest {
     void timedOutRootStopsLaterRoots() {
         final var result = run("timeout", true);
 
-        assertThat(factory(result, "trigger").status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(factory(result, "trigger").status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(factory(result, "trigger").timedOut()).isTrue();
         assertThat(DiscoveryFixtures.RECORDED).contains("trigger").doesNotContain("follower-1", "follower-2");
     }
@@ -162,7 +162,7 @@ class FailFastTest {
     void failedRootDoesNotStopLaterRootsWithoutFailFast() {
         final var result = run("fail", false);
 
-        assertThat(factory(result, "trigger").status().kind()).isEqualTo(Status.Kind.FAILED);
+        assertThat(factory(result, "trigger").status().outcome()).isEqualTo(Outcome.FAILED);
         assertThat(DiscoveryFixtures.RECORDED).contains("trigger", "follower-1", "follower-2");
     }
 }

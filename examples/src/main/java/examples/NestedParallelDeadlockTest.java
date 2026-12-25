@@ -36,16 +36,6 @@ import org.paramixel.api.Task;
  */
 public class NestedParallelDeadlockTest {
 
-    private static final String ID_L1_1 = "l1-1";
-    private static final String ID_L1_2 = "l1-2";
-    private static final String ID_L2_1 = "l2-1";
-    private static final String ID_L2_2 = "l2-2";
-    private static final String ID_L3_1 = "l3-1";
-    private static final String ID_L3_2 = "l3-2";
-    private static final String ID_L4_1 = "l4-1";
-    private static final String ID_L4_2 = "l4-2";
-    private static final String ID_VALIDATE = "validate";
-
     private static final int EXPECTED_EXECUTIONS = 8;
 
     private static final AtomicInteger executedCount = new AtomicInteger();
@@ -75,23 +65,30 @@ public class NestedParallelDeadlockTest {
     public static Task factory() {
         executedCount.set(0);
 
-        return Sequential.builder(NestedParallelDeadlockTest.class, "NestedParallelDeadlockTest")
-                .step(Parallel.builder("root", Pool.named("outer"))
-                        .step(Parallel.builder("mid1", Pool.named("middle"))
-                                .step(Parallel.builder("leaf1", Pool.named("inner"))
-                                        .step(ID_L1_1)
-                                        .step(ID_L1_2))
-                                .step(Parallel.builder("leaf2", Pool.named("inner"))
-                                        .step(ID_L2_1)
-                                        .step(ID_L2_2)))
-                        .step(Parallel.builder("mid2", Pool.named("middle"))
-                                .step(Parallel.builder("leaf3", Pool.named("inner"))
-                                        .step(ID_L3_1)
-                                        .step(ID_L3_2))
-                                .step(Parallel.builder("leaf4", Pool.named("inner"))
-                                        .step(ID_L4_1)
-                                        .step(ID_L4_2))))
-                .step(ID_VALIDATE)
+        return Sequential.builder("NestedParallelDeadlockTest")
+                .step(Parallel.builder("root")
+                        .pool(Pool.named("outer"))
+                        .step(Parallel.builder("mid1")
+                                .pool(Pool.named("middle"))
+                                .step(Parallel.builder("leaf1")
+                                        .pool(Pool.named("inner"))
+                                        .step("l1-1", NestedParallelDeadlockTest::leafOneOne)
+                                        .step("l1-2", NestedParallelDeadlockTest::leafOneTwo))
+                                .step(Parallel.builder("leaf2")
+                                        .pool(Pool.named("inner"))
+                                        .step("l2-1", NestedParallelDeadlockTest::leafTwoOne)
+                                        .step("l2-2", NestedParallelDeadlockTest::leafTwoTwo)))
+                        .step(Parallel.builder("mid2")
+                                .pool(Pool.named("middle"))
+                                .step(Parallel.builder("leaf3")
+                                        .pool(Pool.named("inner"))
+                                        .step("l3-1", NestedParallelDeadlockTest::leafThreeOne)
+                                        .step("l3-2", NestedParallelDeadlockTest::leafThreeTwo))
+                                .step(Parallel.builder("leaf4")
+                                        .pool(Pool.named("inner"))
+                                        .step("l4-1", NestedParallelDeadlockTest::leafFourOne)
+                                        .step("l4-2", NestedParallelDeadlockTest::leafFourTwo))))
+                .step("validate", NestedParallelDeadlockTest::validate)
                 .build();
     }
 
@@ -101,8 +98,7 @@ public class NestedParallelDeadlockTest {
      * @param context the execution context
      * @throws InterruptedException if the callback is interrupted
      */
-    @Paramixel.Id(ID_L1_1)
-    public static void leafOneOne(final Context context) throws InterruptedException {
+    private static void leafOneOne(final Context context) throws InterruptedException {
         work();
     }
 
@@ -112,8 +108,7 @@ public class NestedParallelDeadlockTest {
      * @param context the execution context
      * @throws InterruptedException if the callback is interrupted
      */
-    @Paramixel.Id(ID_L1_2)
-    public static void leafOneTwo(final Context context) throws InterruptedException {
+    private static void leafOneTwo(final Context context) throws InterruptedException {
         work();
     }
 
@@ -123,8 +118,7 @@ public class NestedParallelDeadlockTest {
      * @param context the execution context
      * @throws InterruptedException if the callback is interrupted
      */
-    @Paramixel.Id(ID_L2_1)
-    public static void leafTwoOne(final Context context) throws InterruptedException {
+    private static void leafTwoOne(final Context context) throws InterruptedException {
         work();
     }
 
@@ -134,8 +128,7 @@ public class NestedParallelDeadlockTest {
      * @param context the execution context
      * @throws InterruptedException if the callback is interrupted
      */
-    @Paramixel.Id(ID_L2_2)
-    public static void leafTwoTwo(final Context context) throws InterruptedException {
+    private static void leafTwoTwo(final Context context) throws InterruptedException {
         work();
     }
 
@@ -145,8 +138,7 @@ public class NestedParallelDeadlockTest {
      * @param context the execution context
      * @throws InterruptedException if the callback is interrupted
      */
-    @Paramixel.Id(ID_L3_1)
-    public static void leafThreeOne(final Context context) throws InterruptedException {
+    private static void leafThreeOne(final Context context) throws InterruptedException {
         work();
     }
 
@@ -156,8 +148,7 @@ public class NestedParallelDeadlockTest {
      * @param context the execution context
      * @throws InterruptedException if the callback is interrupted
      */
-    @Paramixel.Id(ID_L3_2)
-    public static void leafThreeTwo(final Context context) throws InterruptedException {
+    private static void leafThreeTwo(final Context context) throws InterruptedException {
         work();
     }
 
@@ -167,8 +158,7 @@ public class NestedParallelDeadlockTest {
      * @param context the execution context
      * @throws InterruptedException if the callback is interrupted
      */
-    @Paramixel.Id(ID_L4_1)
-    public static void leafFourOne(final Context context) throws InterruptedException {
+    private static void leafFourOne(final Context context) throws InterruptedException {
         work();
     }
 
@@ -178,8 +168,7 @@ public class NestedParallelDeadlockTest {
      * @param context the execution context
      * @throws InterruptedException if the callback is interrupted
      */
-    @Paramixel.Id(ID_L4_2)
-    public static void leafFourTwo(final Context context) throws InterruptedException {
+    private static void leafFourTwo(final Context context) throws InterruptedException {
         work();
     }
 
@@ -188,8 +177,7 @@ public class NestedParallelDeadlockTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_VALIDATE)
-    public static void validate(final Context context) {
+    private static void validate(final Context context) {
         assertThat(executedCount.get()).isEqualTo(EXPECTED_EXECUTIONS);
     }
 

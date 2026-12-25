@@ -39,13 +39,12 @@ import org.paramixel.api.discoveryfixtures.ShapeMismatchSubFixture;
 import org.paramixel.api.discoveryfixtures.SkippingFactoryFixture;
 import org.paramixel.api.discoveryfixtures.TooManyParametersFactoryFixture;
 import org.paramixel.api.exception.CompilationException;
-import org.paramixel.api.exception.ResolverException;
 import org.paramixel.api.selector.Selector;
 
 /**
  * The {@link Paramixel.TaskFactory} contract: both supported return types are accepted with or without the optional
  * {@link Configuration} parameter, {@code null} is a recorded skip, and an unsupported shape fails discovery with
- * {@link ResolverException}.
+ * {@link CompilationException}.
  */
 class TaskFactoryDiscoveryTest {
 
@@ -98,22 +97,29 @@ class TaskFactoryDiscoveryTest {
                     .isInstanceOfSatisfying(
                             CompilationException.class,
                             exception -> assertThat(exception.diagnostics())
-                                    .anySatisfy(
-                                            diagnostic -> assertThat(diagnostic).contains("missing")));
+                                    .anySatisfy(diagnostic ->
+                                            assertThat(diagnostic.toString()).contains("RETRY_AND_REPEAT")));
         }
     }
 
     static final class InvalidBuiltTaskFactory {
         @Paramixel.TaskFactory
         public static Task factory() {
-            return Sequential.builder("invalid").step("missing").build();
+            return Sequential.builder("invalid")
+                    .repeat(org.paramixel.api.support.RepeatPolicy.times(2))
+                    .retry(org.paramixel.api.support.RetryPolicy.attempts(2))
+                    .step("work", context -> {})
+                    .build();
         }
     }
 
     static final class InvalidReturnedBuilderFactory {
         @Paramixel.TaskFactory
         public static TaskBuilder<?> factory() {
-            return Sequential.builder("invalid").step("missing");
+            return Sequential.builder("invalid")
+                    .repeat(org.paramixel.api.support.RepeatPolicy.times(2))
+                    .retry(org.paramixel.api.support.RetryPolicy.attempts(2))
+                    .step("work", context -> {});
         }
     }
 
@@ -124,8 +130,8 @@ class TaskFactoryDiscoveryTest {
         final var runner = Runner.builder()
                 .listener(new Listener() {
                     @Override
-                    public void onWarning(final String message) {
-                        warnings.add(message);
+                    public void onDiagnostic(final Diagnostic diagnostic) {
+                        warnings.add(diagnostic.toString());
                     }
                 })
                 .configuration(
@@ -143,12 +149,12 @@ class TaskFactoryDiscoveryTest {
     }
 
     @Test
-    @DisplayName("FACTORY-04: an unsupported return type fails discovery with ResolverException")
+    @DisplayName("FACTORY-04: an unsupported return type fails discovery with CompilationException")
     void invalidFactoryShapeIsRejected() {
         assertThatThrownBy(() -> discover(InvalidFactoryFixture.class))
-                .isInstanceOf(ResolverException.class)
+                .isInstanceOf(CompilationException.class)
                 .hasMessageContaining(InvalidFactoryFixture.class.getName())
-                .hasMessageContaining("return type must be Task or TaskBuilder");
+                .hasMessageContaining("return type must be TaskSource");
     }
 
     @Test
@@ -210,7 +216,7 @@ class TaskFactoryDiscoveryTest {
     @DisplayName("FACTORY-09: a parameter that is not the run Configuration is rejected")
     void nonConfigurationParameterIsRejected() {
         assertThatThrownBy(() -> discover(NonConfigurationParameterFactoryFixture.class))
-                .isInstanceOf(ResolverException.class)
+                .isInstanceOf(CompilationException.class)
                 .hasMessageContaining(NonConfigurationParameterFactoryFixture.class.getName())
                 .hasMessageContaining(
                         "must take no parameters or exactly one org.paramixel.api.Configuration parameter")
@@ -222,7 +228,7 @@ class TaskFactoryDiscoveryTest {
     @DisplayName("FACTORY-10: more than the one supported parameter is rejected")
     void extraParametersAreRejected() {
         assertThatThrownBy(() -> discover(TooManyParametersFactoryFixture.class))
-                .isInstanceOf(ResolverException.class)
+                .isInstanceOf(CompilationException.class)
                 .hasMessageContaining(TooManyParametersFactoryFixture.class.getName())
                 .hasMessageContaining(
                         "must take no parameters or exactly one org.paramixel.api.Configuration parameter");
@@ -233,7 +239,7 @@ class TaskFactoryDiscoveryTest {
     @DisplayName("FACTORY-11: two factory declarations in one class are rejected")
     void twoDeclarationsInOneClassAreRejected() {
         assertThatThrownBy(() -> discover(AmbiguousShapeFactoryFixture.class))
-                .isInstanceOf(ResolverException.class)
+                .isInstanceOf(CompilationException.class)
                 .hasMessageContaining(AmbiguousShapeFactoryFixture.class.getName())
                 .hasMessageContaining("has more than one @Paramixel.TaskFactory method")
                 .hasMessageContaining("repeat the same parameter shape");
@@ -253,7 +259,7 @@ class TaskFactoryDiscoveryTest {
                         .configuration(Configuration.of(Map.of(Configuration.ANSI, "false")))
                         .build()
                         .run(selector))
-                .isInstanceOf(ResolverException.class)
+                .isInstanceOf(CompilationException.class)
                 .hasMessageContaining("has more than one @Paramixel.TaskFactory method")
                 .hasMessageContaining(ShapeMismatchBaseFixture.class.getName())
                 .hasMessageContaining(ShapeMismatchSubFixture.class.getName());

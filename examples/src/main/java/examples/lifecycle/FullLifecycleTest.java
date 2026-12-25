@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.ArrayList;
 import java.util.List;
 import org.paramixel.api.Context;
+import org.paramixel.api.Key;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
@@ -30,22 +31,13 @@ import org.paramixel.api.Task;
  * Demonstrates static setup, fixture setup, per-test before/after, fixture teardown, and static teardown.
  *
  * <p>Each level is an occurrence with its own hooks: {@code before} and {@code after} belong to the task that declares
- * them, run in declaration order and reverse declaration order respectively, and a step with a body and its own hooks
- * is written as a child group with {@code .body(id)}. The fixture lives in the scope of the group that created it, so
- * every descendant resolves it by name.
+ * them, run in declaration order and reverse declaration order respectively, and a test with its own hooks is a child
+ * group whose hooks wrap the test step. The fixture lives in the scope of the group that created it, so every
+ * descendant resolves it by key.
  */
 public class FullLifecycleTest {
 
-    private static final String ID_STATIC_SET_UP = "staticSetUp";
-    private static final String ID_SET_UP = "setUp";
-    private static final String ID_BEFORE_EACH = "beforeEach";
-    private static final String ID_TEST_ONE = "testOne";
-    private static final String ID_TEST_TWO = "testTwo";
-    private static final String ID_AFTER_EACH = "afterEach";
-    private static final String ID_TEAR_DOWN = "tearDown";
-    private static final String ID_STATIC_TEAR_DOWN = "staticTearDown";
-
-    private static final String FIXTURE = "fixture";
+    private static final Key<FullLifecycleTest> FIXTURE = Key.of("fixture", FullLifecycleTest.class);
 
     private static final List<String> callOrder = new ArrayList<>();
 
@@ -65,21 +57,21 @@ public class FullLifecycleTest {
      */
     @Paramixel.TaskFactory
     public static Task factory() {
-        return Sequential.builder(FullLifecycleTest.class, "FullLifecycleTest")
-                .before(ID_STATIC_SET_UP)
+        return Sequential.builder("FullLifecycleTest")
+                .before("staticSetUp", FullLifecycleTest::staticSetUpHook)
                 .step(Sequential.builder("instance")
-                        .before(ID_SET_UP)
+                        .before("setUp", FullLifecycleTest::setUpHook)
                         .step(Sequential.builder("tests")
                                 .step(Sequential.builder("testOne")
-                                        .body(ID_TEST_ONE)
-                                        .before(ID_BEFORE_EACH)
-                                        .after(ID_AFTER_EACH))
+                                        .before("beforeEach", FullLifecycleTest::beforeEachHook)
+                                        .step("test", FullLifecycleTest::testOneHook)
+                                        .after("afterEach", FullLifecycleTest::afterEachHook))
                                 .step(Sequential.builder("testTwo")
-                                        .body(ID_TEST_TWO)
-                                        .before(ID_BEFORE_EACH)
-                                        .after(ID_AFTER_EACH)))
-                        .after(ID_TEAR_DOWN))
-                .after(ID_STATIC_TEAR_DOWN)
+                                        .before("beforeEach", FullLifecycleTest::beforeEachHook)
+                                        .step("test", FullLifecycleTest::testTwoHook)
+                                        .after("afterEach", FullLifecycleTest::afterEachHook)))
+                        .after("tearDown", FullLifecycleTest::tearDownHook))
+                .after("staticTearDown", FullLifecycleTest::staticTearDownHook)
                 .build();
     }
 
@@ -88,8 +80,7 @@ public class FullLifecycleTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_STATIC_SET_UP)
-    public static void staticSetUpHook(final Context context) {
+    private static void staticSetUpHook(final Context context) {
         staticSetUp();
     }
 
@@ -98,8 +89,7 @@ public class FullLifecycleTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_SET_UP)
-    public static void setUpHook(final Context context) {
+    private static void setUpHook(final Context context) {
         final var fixture = new FullLifecycleTest();
         context.put(FIXTURE, fixture);
         fixture.setUp();
@@ -110,9 +100,8 @@ public class FullLifecycleTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_BEFORE_EACH)
-    public static void beforeEachHook(final Context context) {
-        context.require(FIXTURE, FullLifecycleTest.class).beforeEach();
+    private static void beforeEachHook(final Context context) {
+        context.require(FIXTURE).beforeEach();
     }
 
     /**
@@ -120,9 +109,8 @@ public class FullLifecycleTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST_ONE)
-    public static void testOneHook(final Context context) {
-        context.require(FIXTURE, FullLifecycleTest.class).testOne();
+    private static void testOneHook(final Context context) {
+        context.require(FIXTURE).testOne();
     }
 
     /**
@@ -130,9 +118,8 @@ public class FullLifecycleTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST_TWO)
-    public static void testTwoHook(final Context context) {
-        context.require(FIXTURE, FullLifecycleTest.class).testTwo();
+    private static void testTwoHook(final Context context) {
+        context.require(FIXTURE).testTwo();
     }
 
     /**
@@ -140,9 +127,8 @@ public class FullLifecycleTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_AFTER_EACH)
-    public static void afterEachHook(final Context context) {
-        context.require(FIXTURE, FullLifecycleTest.class).afterEach();
+    private static void afterEachHook(final Context context) {
+        context.require(FIXTURE).afterEach();
     }
 
     /**
@@ -150,9 +136,8 @@ public class FullLifecycleTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEAR_DOWN)
-    public static void tearDownHook(final Context context) {
-        context.find(FIXTURE, FullLifecycleTest.class).ifPresent(FullLifecycleTest::tearDown);
+    private static void tearDownHook(final Context context) {
+        context.find(FIXTURE).ifPresent(FullLifecycleTest::tearDown);
     }
 
     /**
@@ -160,8 +145,7 @@ public class FullLifecycleTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_STATIC_TEAR_DOWN)
-    public static void staticTearDownHook(final Context context) {
+    private static void staticTearDownHook(final Context context) {
         staticTearDown();
     }
 

@@ -38,9 +38,9 @@ public final class AlphaFixture {
     @Paramixel.Tag("alpha")
     @Paramixel.TaskFactory
     public static Task factory() {
-        return Sequential.builder(AlphaFixture.class, "alpha")
+        return Sequential.builder("alpha")
                 .tags("alpha")
-                .step("run")
+                .step("run", AlphaFixture::run)
                 .build();
     }
 
@@ -49,8 +49,7 @@ public final class AlphaFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         DiscoveryFixtures.RECORDED.add("alpha");
     }
 }

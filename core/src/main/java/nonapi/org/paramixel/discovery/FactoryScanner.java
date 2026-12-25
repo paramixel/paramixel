@@ -32,26 +32,27 @@ import java.util.stream.Collectors;
 import nonapi.org.paramixel.classgraph.io.github.classgraph.ClassGraph;
 import nonapi.org.paramixel.classgraph.io.github.classgraph.ClassInfo;
 import nonapi.org.paramixel.classgraph.io.github.classgraph.ScanResult;
+import nonapi.org.paramixel.compiler.DiagnosticImpl;
 import nonapi.org.paramixel.reporting.Constants;
 import nonapi.org.paramixel.selector.ConcreteSelector;
 import org.paramixel.api.Configuration;
+import org.paramixel.api.Diagnostic;
 import org.paramixel.api.Parallel;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Pool;
 import org.paramixel.api.Sequential;
 import org.paramixel.api.Task;
-import org.paramixel.api.TaskBuilder;
+import org.paramixel.api.TaskSource;
 import org.paramixel.api.exception.CompilationException;
-import org.paramixel.api.exception.ResolverException;
 import org.paramixel.api.selector.Selector;
 
 /**
- * Discovers {@link Paramixel.TaskFactory}, {@link Paramixel.BeforeAll}, and {@link Paramixel.AfterAll} methods on
+ * Discovers {@link Paramixel.TaskFactory}, {@link Paramixel.BeforeRun}, and {@link Paramixel.AfterRun} methods on
  * the classpath and composes them into one definition.
  *
  * <p>Discovery validates every matched method — {@code public static}, no parameters or exactly one
- * {@link Configuration} parameter, returning {@link Task} or a {@link TaskBuilder} — before any discovered test work
- * runs, so an invalid factory fails the run with {@link ResolverException} instead of executing a partial suite.
+ * {@link Configuration} parameter, returning a type assignable to {@link TaskSource} — before any discovered test work
+ * runs, so an invalid factory fails the run with {@link CompilationException} instead of executing a partial suite.
  *
  * <p>A factory may declare a single {@link Configuration} parameter to receive the run's effective configuration, the
  * same instance {@link org.paramixel.api.Context#configuration()} exposes, so that configuration can determine the shape
@@ -69,13 +70,13 @@ import org.paramixel.api.selector.Selector;
  * <pre>
  * Paramixel (independent sequential root)
  *   run (dependent sequential)
- *     BeforeAll hooks (when any)
+ *     BeforeRun hooks (when any)
  *     tasks (parallel, pool "discovery")   &lt;- discovered factories
- *   AfterAll hooks (when any)
+ *   AfterRun hooks (when any)
  * </pre>
  *
- * <p>The independent root guarantees that {@code AfterAll} hooks run after a started run even when a factory or a
- * {@code BeforeAll} hook failed; the dependent {@code run} group guarantees that a failing {@code BeforeAll} hook skips
+ * <p>The independent root guarantees that {@code AfterRun} hooks run after a started run even when a factory or a
+ * {@code BeforeRun} hook failed; the dependent {@code run} group guarantees that a failing {@code BeforeRun} hook skips
  * the factories. The {@code tasks} group carries the run-level fail-fast scope and uses the {@code discovery} pool,
  * whose capacity defaults to {@code paramixel.parallelism}.
  */
@@ -85,15 +86,15 @@ public final class FactoryScanner {
     public static final String DISCOVERY_POOL = "discovery";
 
     private static final String FACTORY_ANNOTATION = Paramixel.TaskFactory.class.getName();
-    private static final String BEFORE_ALL_ANNOTATION = Paramixel.BeforeAll.class.getName();
-    private static final String AFTER_ALL_ANNOTATION = Paramixel.AfterAll.class.getName();
+    private static final String BEFORE_ALL_ANNOTATION = Paramixel.BeforeRun.class.getName();
+    private static final String AFTER_ALL_ANNOTATION = Paramixel.AfterRun.class.getName();
 
     private final Configuration configuration;
     private final ConcreteSelector selector;
     private final boolean shuffled;
     private final long shuffleSeed;
     private final BooleanSupplier cancellationRequested;
-    private final List<String> skipped = new ArrayList<>();
+    private final List<Diagnostic> skipped = new ArrayList<>();
 
     /**
      * Creates a scanner.
@@ -122,7 +123,7 @@ public final class FactoryScanner {
      * Scans the classpath and composes the discovered definition.
      *
      * @return the discovered definition and its framework groups, or empty when no factory contributed a task
-     * @throws ResolverException if a discovered method is invalid or cannot be invoked
+     * @throws CompilationException if a discovered method is invalid or cannot be invoked
      */
     public Optional<DiscoveredTasks> discover() {
         skipped.clear();
@@ -152,10 +153,10 @@ public final class FactoryScanner {
                         .ifPresent(factories::add);
             }
             for (ClassInfo classInfo : scanResult.getClassesWithMethodAnnotation(BEFORE_ALL_ANNOTATION)) {
-                collectHooks(classInfo.loadClass(), Paramixel.BeforeAll.class, beforeHooks);
+                collectHooks(classInfo.loadClass(), Paramixel.BeforeRun.class, beforeHooks);
             }
             for (ClassInfo classInfo : scanResult.getClassesWithMethodAnnotation(AFTER_ALL_ANNOTATION)) {
-                collectHooks(classInfo.loadClass(), Paramixel.AfterAll.class, afterHooks);
+                collectHooks(classInfo.loadClass(), Paramixel.AfterRun.class, afterHooks);
             }
         }
         if (factories.isEmpty()) {
@@ -167,11 +168,11 @@ public final class FactoryScanner {
 
         final var root = Sequential.builder(Constants.ROOT_NAME).independent();
         final var run = Sequential.builder("run");
-        final var beforeGroup = buildHookGroup("BeforeAll hooks", beforeHooks, true);
+        final var beforeGroup = buildHookGroup("BeforeRun hooks", beforeHooks, true);
         beforeGroup.ifPresent(run::step);
-        final var tasks = Parallel.builder("tasks", Pool.named(DISCOVERY_POOL));
+        final var tasks = Parallel.builder("tasks").pool(Pool.named(DISCOVERY_POOL));
         if (shuffled) {
-            tasks.shuffle(shuffleSeed);
+            tasks.shuffle();
         }
         final var factoryTags = new ArrayList<List<String>>();
         for (FactoryCandidate candidate : factories) {
@@ -193,7 +194,7 @@ public final class FactoryScanner {
         run.step(taskGroup);
         final var runGroup = run.build();
         root.step(runGroup);
-        buildHookGroup("AfterAll hooks", afterHooks, false).ifPresent(root::step);
+        buildHookGroup("AfterRun hooks", afterHooks, false).ifPresent(root::step);
         return Optional.of(new DiscoveredTasks(root.build(), runGroup, taskGroup, List.copyOf(factoryTags)));
     }
 
@@ -203,9 +204,9 @@ public final class FactoryScanner {
      * <p>A method that returns {@code null} is an explicit skip; each entry names the method so the skip is recorded
      * rather than silent.
      *
-     * @return the skip reasons in invocation order; never {@code null}
+     * @return the skip diagnostics in invocation order; never {@code null}
      */
-    public List<String> skipped() {
+    public List<Diagnostic> skipped() {
         return List.copyOf(skipped);
     }
 
@@ -244,7 +245,7 @@ public final class FactoryScanner {
                     || method.isAnnotationPresent(Paramixel.TaskFactory.class)) {
                 continue;
             }
-            validateMethod(method, "@" + annotation.getSimpleName(), false);
+            validateMethod(method, "@" + annotation.getSimpleName(), true);
             target.add(new HookCandidate(
                     priorityOf(method),
                     method.getDeclaringClass().getPackageName(),
@@ -273,9 +274,9 @@ public final class FactoryScanner {
                 if (!selector.test(current.getPackageName(), current.getName(), tags)) {
                     continue;
                 }
-                if (method.isAnnotationPresent(Paramixel.BeforeAll.class)
-                        || method.isAnnotationPresent(Paramixel.AfterAll.class)) {
-                    throw new ResolverException(
+                if (method.isAnnotationPresent(Paramixel.BeforeRun.class)
+                        || method.isAnnotationPresent(Paramixel.AfterRun.class)) {
+                    throw new CompilationException(
                             "Method " + locationOf(method) + " cannot be both @Paramixel.TaskFactory and a run hook");
                 }
                 validateMethod(method, "@Paramixel.TaskFactory", true);
@@ -290,7 +291,7 @@ public final class FactoryScanner {
             current = current.getSuperclass();
         }
         if (candidates.size() > 1) {
-            throw new ResolverException(
+            throw new CompilationException(
                     "Class " + clazz.getName() + " has more than one @Paramixel.TaskFactory method: "
                             + candidates.stream()
                                     .map(FactoryCandidate::method)
@@ -310,7 +311,7 @@ public final class FactoryScanner {
         final var tags = new ArrayList<String>();
         for (Paramixel.Tag tag : method.getAnnotationsByType(Paramixel.Tag.class)) {
             if (tag.value().isBlank()) {
-                throw new ResolverException("Invalid @Paramixel.Tag on " + locationOf(method) + ": value is blank");
+                throw new CompilationException("Invalid @Paramixel.Tag on " + locationOf(method) + ": value is blank");
             }
             tags.add(tag.value());
         }
@@ -339,59 +340,37 @@ public final class FactoryScanner {
     }
 
     /**
-     * Rejects a discovered definition anchored to a class other than the declaring class of the method that built it.
-     *
-     * <p>The anchor is what authorizes a hook's declaring class, so a factory that anchors its tree elsewhere would
-     * wire hooks from a class the discovery contract never inspected. A definition that uses no identifiers has no
-     * anchor and is not affected.
-     *
-     * @param task the definition the method returned; must not be {@code null}
-     * @param method the discovered method; must not be {@code null}
-     * @throws ResolverException if the anchor names a different class
-     */
-    private static void validateAnchor(final Task task, final Method method) {
-        final var anchor = task.anchor().orElse(null);
-        final var declaring = method.getDeclaringClass();
-        if (anchor != null && anchor != declaring) {
-            throw new ResolverException("Definition from " + locationOf(method) + " is anchored to " + anchor.getName()
-                    + "; a discovered method must anchor its definition to its declaring class "
-                    + declaring.getName());
-        }
-    }
-
-    /**
      * Validates the shape of a discovered method.
      *
      * @param method the discovered method; must not be {@code null}
      * @param label the annotation name used in diagnostics; must not be {@code null}
      * @param configurationParameter whether the method may declare the one supported configuration parameter
-     * @throws ResolverException if the method shape is invalid
+     * @throws CompilationException if the method shape is invalid
      */
     private static void validateMethod(final Method method, final String label, final boolean configurationParameter) {
         final var location = locationOf(method);
         final var modifiers = method.getModifiers();
         if (!Modifier.isPublic(modifiers) || !Modifier.isStatic(modifiers)) {
-            throw new ResolverException("Invalid " + label + " method on " + location + ": must be public static");
+            throw new CompilationException("Invalid " + label + " method on " + location + ": must be public static");
         }
         validateParameters(method, label, configurationParameter);
-        if (!Task.class.isAssignableFrom(method.getReturnType())
-                && !TaskBuilder.class.isAssignableFrom(method.getReturnType())) {
-            throw new ResolverException(
-                    "Invalid " + label + " method on " + location + ": return type must be Task or TaskBuilder");
+        if (!TaskSource.class.isAssignableFrom(method.getReturnType())) {
+            throw new CompilationException(
+                    "Invalid " + label + " method on " + location + ": return type must be TaskSource");
         }
     }
 
     /**
      * Validates the parameter list of a discovered method.
      *
-     * <p>A factory accepts no parameters or exactly one {@link Configuration} parameter; every other discovered method
-     * accepts no parameters. The configuration type must match exactly, because the framework supplies its own
-     * configuration instance and cannot produce a subtype or a supertype on the caller's behalf.
+     * <p>A factory or run hook accepts no parameters or exactly one {@link Configuration} parameter. The configuration
+     * type must match exactly, because the framework supplies its own configuration instance and cannot produce a
+     * subtype or a supertype on the caller's behalf.
      *
      * @param method the discovered method; must not be {@code null}
      * @param label the annotation name used in diagnostics; must not be {@code null}
      * @param configurationParameter whether the method may declare the one supported configuration parameter
-     * @throws ResolverException if the parameter list is invalid
+     * @throws CompilationException if the parameter list is invalid
      */
     private static void validateParameters(
             final Method method, final String label, final boolean configurationParameter) {
@@ -404,9 +383,9 @@ public final class FactoryScanner {
             return;
         }
         if (!configurationParameter) {
-            throw new ResolverException("Invalid " + label + " method on " + location + ": must have no parameters");
+            throw new CompilationException("Invalid " + label + " method on " + location + ": must have no parameters");
         }
-        throw new ResolverException(
+        throw new CompilationException(
                 "Invalid " + label + " method on " + location + ": must take no parameters or exactly" + " one "
                         + Configuration.class.getName() + " parameter but took " + describeParameters(method));
     }
@@ -441,27 +420,23 @@ public final class FactoryScanner {
                 return Optional.empty();
             }
             if (result == null) {
-                skipped.add(label + " method " + location + " returned null and was skipped");
+                skipped.add(DiagnosticImpl.warning(
+                        "FACTORY_SKIPPED", label + " method " + location + " returned null and was skipped"));
                 return Optional.empty();
             }
-            if (result instanceof Task task) {
-                validateAnchor(task, method);
-                return Optional.of(task);
-            }
-            if (result instanceof TaskBuilder<?> builder) {
-                final var task = builder.build();
+            if (result instanceof TaskSource source) {
+                final var task = source.toTask();
                 if (cancellationRequested.getAsBoolean()) {
                     return Optional.empty();
                 }
                 if (task == null) {
-                    throw new ResolverException(
-                            "Invalid " + label + " method on " + location + ": build() returned null");
+                    throw new CompilationException(
+                            "Invalid " + label + " method on " + location + ": toTask() returned null");
                 }
-                validateAnchor(task, method);
                 return Optional.of(task);
             }
-            throw new ResolverException(
-                    "Invalid " + label + " method on " + location + ": return type must be Task or TaskBuilder");
+            throw new CompilationException(
+                    "Invalid " + label + " method on " + location + ": return type must be TaskSource");
         } catch (InvocationTargetException e) {
             final var cause = e.getCause() == null ? e : e.getCause();
             if (cause instanceof CompilationException compilation) {
@@ -470,7 +445,7 @@ public final class FactoryScanner {
             if (cause instanceof Error error) {
                 throw error;
             }
-            throw new ResolverException("Failed to invoke " + label + " method on " + location, cause);
+            throw new CompilationException("Failed to invoke " + label + " method on " + location, cause);
         }
     }
 

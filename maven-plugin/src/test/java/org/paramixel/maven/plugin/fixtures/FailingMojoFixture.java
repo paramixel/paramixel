@@ -36,8 +36,8 @@ public final class FailingMojoFixture {
      */
     @Paramixel.TaskFactory
     public static Task task() {
-        return Sequential.builder(FailingMojoFixture.class, "mojo-fail")
-                .step("fail")
+        return Sequential.builder("mojo-fail")
+                .step("fail", FailingMojoFixture::fail)
                 .build();
     }
 
@@ -46,8 +46,7 @@ public final class FailingMojoFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("fail")
-    public static void fail(final Context context) {
+    private static void fail(final Context context) {
         throw new RuntimeException("boom");
     }
 }

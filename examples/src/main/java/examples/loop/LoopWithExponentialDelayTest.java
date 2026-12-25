@@ -22,11 +22,11 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.paramixel.api.Context;
 import org.paramixel.api.Paramixel;
-import org.paramixel.api.Repeat;
 import org.paramixel.api.Runner;
 import org.paramixel.api.Sequential;
 import org.paramixel.api.Task;
 import org.paramixel.api.support.Backoff;
+import org.paramixel.api.support.RepeatPolicy;
 
 /**
  * Demonstrates an exponential, capped delay schedule between iterations.
@@ -34,9 +34,6 @@ import org.paramixel.api.support.Backoff;
  * <p>Delay arithmetic saturates at the configured maximum, so a large iteration bound cannot overflow a duration.
  */
 public class LoopWithExponentialDelayTest {
-
-    private static final String ID_CHECK = "check";
-    private static final String ID_VALIDATE = "validate";
 
     private static final AtomicInteger iterationCount = new AtomicInteger();
 
@@ -58,12 +55,14 @@ public class LoopWithExponentialDelayTest {
     @Paramixel.TaskFactory
     public static Task factory() {
         resetCounts();
-        return Sequential.builder(LoopWithExponentialDelayTest.class, "loop-exponential-delay-example")
-                .step(Repeat.builder("poll")
-                        .maxIterations(4)
-                        .delay(Backoff.exponential(Duration.ofMillis(10), Duration.ofMillis(40)))
-                        .step(ID_CHECK))
-                .step(ID_VALIDATE)
+        return Sequential.builder("loop-exponential-delay-example")
+                .step(Sequential.builder("poll")
+                        .repeat(RepeatPolicy.builder()
+                                .maxIterations(4)
+                                .backoff(Backoff.exponential(Duration.ofMillis(10), Duration.ofMillis(40)))
+                                .build())
+                        .step("check", LoopWithExponentialDelayTest::check))
+                .step("validate", LoopWithExponentialDelayTest::validate)
                 .build();
     }
 
@@ -72,8 +71,7 @@ public class LoopWithExponentialDelayTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_CHECK)
-    public static void check(final Context context) {
+    private static void check(final Context context) {
         iterationCount.incrementAndGet();
     }
 
@@ -82,8 +80,7 @@ public class LoopWithExponentialDelayTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_VALIDATE)
-    public static void validate(final Context context) {
+    private static void validate(final Context context) {
         assertThat(iterationCount.get()).isEqualTo(4);
     }
 

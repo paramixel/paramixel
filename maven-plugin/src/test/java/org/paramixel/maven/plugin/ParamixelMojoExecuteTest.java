@@ -31,6 +31,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.Timer;
 import java.util.concurrent.CountDownLatch;
@@ -50,7 +51,6 @@ import org.junit.jupiter.api.parallel.Resources;
 import org.paramixel.api.Configuration;
 import org.paramixel.api.Listener;
 import org.paramixel.api.Paramixel;
-import org.paramixel.api.Result;
 import org.paramixel.api.Sequential;
 import org.paramixel.api.Status;
 import org.paramixel.api.Task;
@@ -94,22 +94,42 @@ class ParamixelMojoExecuteTest {
                 .isInstanceOf(MojoExecutionException.class)
                 .hasCauseInstanceOf(CompilationException.class)
                 .hasMessageContaining("Failed to compile Paramixel tests")
-                .hasMessageContaining("missing");
+                .hasMessageContaining("RETRY_AND_REPEAT");
     }
 
     @Test
     void aRootlessCanceledResultFailsTheBuild() {
-        final var result = Result.builder()
-                .runId("canceled")
-                .status(Status.canceled("runner closed"), 1, true)
-                .build();
+        final var result = new nonapi.org.paramixel.execution.ResultImpl(
+                "canceled",
+                Status.canceled("runner closed"),
+                1,
+                true,
+                null,
+                null,
+                null,
+                List.of(),
+                List.of(),
+                Map.of(),
+                null,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0);
         assertThatThrownBy(() -> new ParamixelMojo().checkResult(result)).isInstanceOf(MojoFailureException.class);
     }
 
     public static final class CompilingMojoFixture {
         @Paramixel.TaskFactory
         public static Task factory() {
-            return Sequential.builder("invalid").step("missing").build();
+            return Sequential.builder("invalid")
+                    .repeat(org.paramixel.api.support.RepeatPolicy.times(2))
+                    .retry(org.paramixel.api.support.RetryPolicy.attempts(2))
+                    .step("work", context -> {})
+                    .build();
         }
     }
 
@@ -379,12 +399,12 @@ class ParamixelMojoExecuteTest {
     }
 
     @Nested
-    @DisplayName("resolver exceptions")
-    class ResolverExceptions {
+    @DisplayName("factory exceptions")
+    class FactoryExceptions {
 
         @Test
-        @DisplayName("execute wraps resolver exceptions as MojoExecutionException")
-        void executeWrapsResolverExceptionsAsMojoExecutionException() throws Exception {
+        @DisplayName("execute wraps factory exceptions as MojoExecutionException")
+        void executeWrapsFactoryExceptionsAsMojoExecutionException() throws Exception {
             var mojo = newMojo(tempDir, "ThrowingFactoryMojoFixture");
 
             var original = Thread.currentThread().getContextClassLoader();

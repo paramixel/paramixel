@@ -22,14 +22,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Predicate;
 import org.paramixel.api.support.RepeatPolicy;
 import org.paramixel.api.support.RetryPolicy;
 
 /**
  * The immutable state shared by every {@link Task} node.
  *
- * <p>This type is the implementation seam between {@link TaskBuilder} and the three built node types. It is package
+ * <p>This type is the implementation seam between {@link TaskBuilder} and the two built node types. It is package
  * private on purpose: authors see {@link Task} and its accessors, never the storage shape, so the accessors can be
  * widened without changing the authoring surface.
  */
@@ -45,98 +44,73 @@ final class TaskState {
      */
     static final String TRUNCATION_MARKER = "\u2026";
 
+    /**
+     * The kind of node this state describes.
+     */
+    enum Kind {
+        SEQUENTIAL,
+        PARALLEL
+    }
+
+    private final Kind kind;
     private final String name;
-    private final ExecutionMode mode;
+    private final boolean independent;
     private final Pool pool;
-    private final boolean dependent;
+    private final Integer parallelism;
     private final List<Task> children;
-    private final Class<?> anchor;
-    private final Map<String, Object> bindings;
+    private final Hook hook;
+    private final Task before;
+    private final Task after;
+    private final Map<Key<?>, Object> bindings;
     private final Map<String, String> parameters;
-    private final PhaseHook before;
-    private final PhaseHook after;
-    private final TaskCallback body;
     private final List<String> tags;
-    private final Long shuffleSeed;
-    private final Predicate<Context> condition;
+    private final boolean shuffle;
+    private final Condition onlyIf;
     private final Duration timeout;
     private final RetryPolicy retry;
     private final RepeatPolicy repeat;
-    private final String exclusiveLock;
+    private final String isolated;
 
     TaskState(
-            final Structure structure,
-            final Lifecycle lifecycle,
-            final Policies policies,
-            final Map<String, String> parameters) {
-        this.name = structure.name();
-        this.mode = structure.mode();
-        this.pool = structure.pool();
-        this.dependent = structure.dependent();
-        this.children = List.copyOf(structure.children());
-        this.anchor = structure.anchor();
-        this.bindings = ordered(structure.bindings());
-        this.parameters = ordered(parameters);
-        this.before = lifecycle.before();
-        this.after = lifecycle.after();
-        this.body = lifecycle.body();
-        this.tags = List.copyOf(policies.tags());
-        this.shuffleSeed = policies.shuffleSeed();
-        this.condition = policies.condition();
-        this.timeout = policies.timeout();
-        this.retry = policies.retry();
-        this.repeat = policies.repeat();
-        this.exclusiveLock = policies.exclusiveLock();
+            final Kind kind,
+            final String name,
+            final boolean independent,
+            final Pool pool,
+            final Integer parallelism,
+            final List<Task> children,
+            final Hook hook,
+            final Task before,
+            final Task after,
+            final Map<Key<?>, Object> bindings,
+            final Map<String, String> parameters,
+            final List<String> tags,
+            final boolean shuffle,
+            final Condition onlyIf,
+            final Duration timeout,
+            final RetryPolicy retry,
+            final RepeatPolicy repeat,
+            final String isolated) {
+        this.kind = Objects.requireNonNull(kind, "kind is null");
+        this.name = Objects.requireNonNull(name, "name is null");
+        this.independent = independent;
+        this.pool = pool;
+        this.parallelism = parallelism;
+        this.children = List.copyOf(Objects.requireNonNull(children, "children is null"));
+        this.hook = hook;
+        this.before = before;
+        this.after = after;
+        this.bindings =
+                Collections.unmodifiableMap(new LinkedHashMap<>(Objects.requireNonNull(bindings, "bindings is null")));
+        this.parameters = Collections.unmodifiableMap(
+                new LinkedHashMap<>(Objects.requireNonNull(parameters, "parameters is null")));
+        this.tags = List.copyOf(Objects.requireNonNull(tags, "tags is null"));
+        this.shuffle = shuffle;
+        this.onlyIf = onlyIf;
+        this.timeout = timeout;
+        this.retry = retry;
+        this.repeat = repeat;
+        this.isolated = isolated;
     }
-
-    /**
-     * The structural part of a definition.
-     *
-     * @param name the display name
-     * @param mode the child execution mode
-     * @param pool the pool of a parallel task, or {@code null}
-     * @param dependent whether a non-passing child stops later siblings
-     * @param children the ordered children
-     * @param anchor the anchor class the definition resolved its ids against, or {@code null}
-     * @param bindings the values seeded into this task's scope
-     */
-    record Structure(
-            String name,
-            ExecutionMode mode,
-            Pool pool,
-            boolean dependent,
-            List<Task> children,
-            Class<?> anchor,
-            Map<String, Object> bindings) {}
-
-    /**
-     * The lifecycle part of a definition.
-     *
-     * @param before the before slot, or {@code null}
-     * @param after the after slot, or {@code null}
-     * @param body the body, or {@code null}
-     */
-    record Lifecycle(PhaseHook before, PhaseHook after, TaskCallback body) {}
-
-    /**
-     * The execution policies of a definition.
-     *
-     * @param tags the tags
-     * @param shuffleSeed the effective shuffle seed, or {@code null}
-     * @param condition the condition, or {@code null}
-     * @param timeout the timeout, or {@code null}
-     * @param retry the retry policy, or {@code null}
-     * @param repeat the repeat policy, or {@code null}
-     * @param exclusiveLock the exclusive lock name, or {@code null}
-     */
-    record Policies(
-            List<String> tags,
-            Long shuffleSeed,
-            Predicate<Context> condition,
-            Duration timeout,
-            RetryPolicy retry,
-            RepeatPolicy repeat,
-            String exclusiveLock) {}
 
     /**
      * Renders one bound value as a report parameter.
@@ -155,35 +129,43 @@ final class TaskState {
         return text.substring(0, MAX_PARAMETER_LENGTH) + TRUNCATION_MARKER;
     }
 
-    private static <V> Map<String, V> ordered(final Map<String, V> values) {
-        return Collections.unmodifiableMap(new LinkedHashMap<>(Objects.requireNonNull(values, "values is null")));
+    Kind kind() {
+        return kind;
     }
 
     String name() {
         return name;
     }
 
-    ExecutionMode mode() {
-        return mode;
+    boolean independent() {
+        return independent;
     }
 
     Pool pool() {
         return pool;
     }
 
-    boolean dependent() {
-        return dependent;
+    Integer parallelism() {
+        return parallelism;
     }
 
     List<Task> children() {
         return children;
     }
 
-    Class<?> anchor() {
-        return anchor;
+    Hook hook() {
+        return hook;
     }
 
-    Map<String, Object> bindings() {
+    Task before() {
+        return before;
+    }
+
+    Task after() {
+        return after;
+    }
+
+    Map<Key<?>, Object> bindings() {
         return bindings;
     }
 
@@ -191,28 +173,16 @@ final class TaskState {
         return parameters;
     }
 
-    PhaseHook before() {
-        return before;
-    }
-
-    PhaseHook after() {
-        return after;
-    }
-
-    TaskCallback body() {
-        return body;
-    }
-
     List<String> tags() {
         return tags;
     }
 
-    Long shuffleSeed() {
-        return shuffleSeed;
+    boolean shuffle() {
+        return shuffle;
     }
 
-    Predicate<Context> condition() {
-        return condition;
+    Condition onlyIf() {
+        return onlyIf;
     }
 
     Duration timeout() {
@@ -227,7 +197,7 @@ final class TaskState {
         return repeat;
     }
 
-    String exclusiveLock() {
-        return exclusiveLock;
+    String isolated() {
+        return isolated;
     }
 }

@@ -38,8 +38,10 @@ import org.w3c.dom.Element;
  */
 class ParameterReportingTest {
 
-    private static final String ENVIRONMENT = "environment";
-    private static final String RUNTIME_ONLY = "runtime-only";
+    private static final Key<String> ENVIRONMENT = Key.of("environment", String.class);
+    private static final Key<String> RUNTIME_ONLY = Key.of("runtime-only", String.class);
+    private static final String ENVIRONMENT_NAME = "environment";
+    private static final String RUNTIME_ONLY_NAME = "runtime-only";
 
     private static final String IMAGE = "apache/kafka:4.3.0";
     private static final String RUNTIME_VALUE = "value-stored-at-runtime";
@@ -48,10 +50,10 @@ class ParameterReportingTest {
     Path tempDir;
 
     private static Task definition() {
-        return Sequential.builder(Hooks.class, "root")
+        return Sequential.builder("root")
                 .bind(ENVIRONMENT, IMAGE)
-                .step("store")
-                .step(Sequential.builder("child").step("check"))
+                .step("store", Hooks::store)
+                .step(Sequential.builder("child").step("check", Hooks::check))
                 .build();
     }
 
@@ -66,10 +68,10 @@ class ParameterReportingTest {
         final var result = run(file, definition());
         final var json = Files.readString(file);
 
-        assertThat(json).contains("\"schemaVersion\": 2");
+        assertThat(json).contains("\"schemaVersion\": 3");
         assertThat(json)
-                .contains("\"path\": \"root\",\n    \"parameters\": {\"" + ENVIRONMENT + "\": \"" + IMAGE + "\"}");
-        assertThat(result.root().orElseThrow().parameters()).containsEntry(ENVIRONMENT, IMAGE);
+                .contains("\"path\": \"root\",\n    \"parameters\": {\"" + ENVIRONMENT_NAME + "\": \"" + IMAGE + "\"}");
+        assertThat(result.root().orElseThrow().parameters()).containsEntry(ENVIRONMENT_NAME, IMAGE);
     }
 
     @Test
@@ -98,11 +100,11 @@ class ParameterReportingTest {
                 .newDocumentBuilder()
                 .parse(new ByteArrayInputStream(Files.readAllBytes(file)));
 
-        assertThat(document.getDocumentElement().getAttribute("schemaVersion")).isEqualTo("2");
+        assertThat(document.getDocumentElement().getAttribute("schemaVersion")).isEqualTo("3");
         final var parameters = document.getElementsByTagName("parameter");
         assertThat(parameters.getLength()).isEqualTo(1);
         final var parameter = (Element) parameters.item(0);
-        assertThat(parameter.getAttribute("name")).isEqualTo(ENVIRONMENT);
+        assertThat(parameter.getAttribute("name")).isEqualTo(ENVIRONMENT_NAME);
         assertThat(parameter.getAttribute("value")).isEqualTo("<image> & \"label\"");
     }
 
@@ -114,7 +116,7 @@ class ParameterReportingTest {
         final var html = Files.readString(file);
 
         assertThat(html).contains("<details><summary>parameters</summary>");
-        assertThat(html).contains("<code>" + ENVIRONMENT + "</code> = " + IMAGE);
+        assertThat(html).contains("<code>" + ENVIRONMENT_NAME + "</code> = " + IMAGE);
         assertThat(html).doesNotContain(">root " + IMAGE);
     }
 
@@ -127,10 +129,10 @@ class ParameterReportingTest {
                 file,
                 Sequential.builder("root")
                         .bind(ENVIRONMENT, longValue)
-                        .step("work", () -> {})
+                        .step("work", context -> {})
                         .build());
 
-        final var rendered = result.root().orElseThrow().parameters().get(ENVIRONMENT);
+        final var rendered = result.root().orElseThrow().parameters().get(ENVIRONMENT_NAME);
         assertThat(rendered).hasSize(257);
         assertThat(rendered).endsWith("\u2026");
         assertThat(rendered).startsWith("x".repeat(256));
@@ -154,7 +156,7 @@ class ParameterReportingTest {
         final var file = tempDir.resolve("runtime-entries.json");
         run(file, definition());
         final var json = Files.readString(file);
-        assertThat(json).doesNotContain(RUNTIME_ONLY);
+        assertThat(json).doesNotContain(RUNTIME_ONLY_NAME);
         assertThat(json).doesNotContain(RUNTIME_VALUE);
     }
 
@@ -170,28 +172,26 @@ class ParameterReportingTest {
         static Task definitionWithSpecialCharacters() {
             return Sequential.builder("root")
                     .bind(ENVIRONMENT, "<image> & \"label\"")
-                    .step("work", () -> {})
+                    .step("work", context -> {})
                     .build();
         }
     }
 
     /**
-     * Anchor class for the runtime-entry case.
+     * Hook methods for the runtime-entry case.
      */
-    public static final class Hooks {
+    static final class Hooks {
 
         private Hooks() {
             // Intentionally empty
         }
 
-        @Paramixel.Id("store")
-        public static void store(final Context context) {
+        private static void store(final Context context) {
             context.put(RUNTIME_ONLY, RUNTIME_VALUE);
         }
 
-        @Paramixel.Id("check")
-        public static void check(final Context context) {
-            context.require(RUNTIME_ONLY, String.class);
+        private static void check(final Context context) {
+            context.require(RUNTIME_ONLY);
         }
     }
 }

@@ -6,35 +6,52 @@ description: The single immutable execution definition type.
 # Task
 
 ```java
-public sealed interface Task permits Sequential, Parallel, Repeat {
+public sealed interface Task extends TaskSource permits Sequential, Parallel {
     String name();
-    ExecutionMode mode();
-    Optional<Pool> pool();
-    boolean dependent();
     List<Task> children();
-    Optional<Class<?>> anchor();
-    Map<String, Object> bindings();
+    Optional<Hook> hook();
+    Optional<Task> before();
+    Optional<Task> after();
+    Map<Key<?>, Object> bindings();
     Map<String, String> parameters();
-    Optional<PhaseHook> before();
-    Optional<PhaseHook> after();
-    Optional<TaskCallback> body();
     List<String> tags();
-    Optional<Long> shuffleSeed();
-    Optional<Predicate<Context>> condition();
+    boolean shuffle();
+    Optional<Condition> onlyIf();
     Optional<Duration> timeout();
     Optional<RetryPolicy> retry();
     Optional<RepeatPolicy> repeat();
-    Optional<String> exclusiveLock();
-    boolean isEmpty();
+    Optional<String> isolated();
+    @Override default Task toTask() { return this; }
 }
 ```
 
-There is no separate runtime type for `Step`, `Scope`, `Instance`, `Conditional`, `Loop`, `Timeout`, or `Isolated`.
-Those concepts are attributes of a `Task`, and the three built node types — `Sequential`, `Parallel`, `Repeat` — are the
-only implementations.
+There are exactly two node kinds:
 
-A `before` or `after` slot is a `PhaseHook`: either an identified hook callback or a task subtree. A subtree slot is
-part of the owning node's scope chain and appears under it in the result tree.
+```java
+public final class Sequential extends AbstractTask implements Task {
+    public static SequentialBuilder builder(String name);
+    public boolean independent();
+}
+
+public final class Parallel extends AbstractTask implements Task {
+    public static ParallelBuilder builder(String name);
+    public Optional<Pool> pool();
+    public OptionalInt parallelism();
+}
+```
+
+Repetition is a setting (`repeat(RepeatPolicy)`) on any task, not a third node kind. A step, a condition, a timeout,
+a retry, a repetition, and locks are attributes of a `Task`; there are no separate runtime types for them.
+
+## Hooks and phase slots
+
+A leaf task is created by `step("name", hook)`, `before("name", hook)`, or `after("name", hook)`. It has no children,
+no `before` or `after` slot, and no settings, and its `hook()` is present. It runs its hook where a non-leaf task runs
+its children.
+
+The `before` and `after` slots are always tasks. A hook given to a slot is stored as a leaf task, and a task given to a
+slot is stored as that task. During execution and reporting, a slot is a child occurrence under its owner whose
+`TaskResult.slot()` is `BEFORE` or `AFTER`.
 
 ## Guarantees
 

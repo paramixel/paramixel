@@ -19,9 +19,10 @@ package nonapi.org.paramixel.reporting;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
+import nonapi.org.paramixel.compiler.DiagnosticImpl;
 import nonapi.org.paramixel.support.UnrecoverableErrors;
 import org.paramixel.api.Configuration;
+import org.paramixel.api.Diagnostic;
 import org.paramixel.api.Listener;
 import org.paramixel.api.Result;
 import org.paramixel.api.Task;
@@ -39,7 +40,7 @@ final class SafeListener implements Listener {
     private static final int MAX_RECORDED_FAILURES = 20;
 
     private final Listener delegate;
-    private final List<String> diagnostics = new ArrayList<>();
+    private final List<Diagnostic> diagnostics = new ArrayList<>();
     private int failureCount;
 
     SafeListener(final Listener delegate) {
@@ -51,7 +52,7 @@ final class SafeListener implements Listener {
      *
      * @return the immutable diagnostics; never {@code null}
      */
-    synchronized List<String> diagnostics() {
+    synchronized List<Diagnostic> diagnostics() {
         return List.copyOf(diagnostics);
     }
 
@@ -66,13 +67,13 @@ final class SafeListener implements Listener {
     }
 
     @Override
-    public void onDiscoveryCompleted(final Optional<Task> root) {
+    public void onDiscoveryCompleted(final Task root) {
         guard("onDiscoveryCompleted", () -> delegate.onDiscoveryCompleted(root));
     }
 
     @Override
-    public void onWarning(final String message) {
-        guard("onWarning", () -> delegate.onWarning(message));
+    public void onDiagnostic(final Diagnostic diagnostic) {
+        guard("onDiagnostic", () -> delegate.onDiagnostic(diagnostic));
     }
 
     @Override
@@ -111,7 +112,7 @@ final class SafeListener implements Listener {
     private synchronized void appendDiagnostic(final String message) {
         failureCount++;
         if (failureCount <= MAX_RECORDED_FAILURES) {
-            diagnostics.add(message);
+            diagnostics.add(DiagnosticImpl.warning("LISTENER_FAILURE", message));
         }
     }
 }

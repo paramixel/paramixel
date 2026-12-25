@@ -41,7 +41,7 @@ public class ShapeMismatchBaseFixture {
      */
     @Paramixel.TaskFactory
     public static TaskBuilder<?> factory() {
-        return Sequential.builder(ShapeMismatchBaseFixture.class, "inherited").step("run");
+        return Sequential.builder("inherited").step("run", ShapeMismatchBaseFixture::run);
     }
 
     /**
@@ -49,8 +49,7 @@ public class ShapeMismatchBaseFixture {
      *
      * @param context the execution context
      */
-    @Paramixel.Id("run")
-    public static void run(final Context context) {
+    private static void run(final Context context) {
         DiscoveryFixtures.RECORDED.add("inherited-shape");
     }
 }

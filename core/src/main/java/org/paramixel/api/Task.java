@@ -20,52 +20,49 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Predicate;
 import org.paramixel.api.support.RepeatPolicy;
 import org.paramixel.api.support.RetryPolicy;
 
 /**
  * An immutable, reusable task definition: one node of an ordered containment tree.
  *
- * <p>A node is exactly one of three kinds, and each kind is a public type with static {@code builder} factories:
+ * <p>A task is exactly one of two kinds, each a public type with a static {@code builder} factory:
  *
  * <ul>
  *   <li>{@link Sequential} — direct children run one at a time in resolved order
  *       ({@link Sequential#builder(String)});</li>
- *   <li>{@link Parallel} — direct children are eligible concurrently within a {@link Pool}
- *       ({@link Parallel#builder(String, Pool)});</li>
- *   <li>{@link Repeat} — a bounded replay of one iteration body ({@link Repeat#builder(String)}).</li>
+ *   <li>{@link Parallel} — direct children are eligible concurrently within a pool
+ *       ({@link Parallel#builder(String)}).</li>
  * </ul>
  *
- * <p>Every node follows the same grammar:
+ * <p>Every task follows the same grammar:
  *
  * <pre>
- * bind*  &rarr;  before?  &rarr;  body? step*  &rarr;  after?
+ * bind*  &rarr;  before?  &rarr;  step*  &rarr;  after?
  * </pre>
  *
- * <p>A node may declare a body, steps, or both. A node that declares no body, no steps, no {@code before} or
- * {@code after} slot, no condition, and no repeat policy is an empty no-op (see {@link #isEmpty()}).
+ * <p>A step is either a named hook ({@code step("name", MyTest::method)}), represented by a leaf task whose
+ * {@link #hook()} is present, or another task. A leaf runs its hook where a non-leaf runs its children. The
+ * {@code before} and {@code after} slots are always tasks; a hook in a slot is stored as a leaf task.
  *
  * <p><strong>This type is a definition, not an execution.</strong> It holds no status, no fixture, no timestamps, and
- * no builder methods. Building or compiling a definition never invokes a factory, a lifecycle callback, a body, or a
- * runtime predicate. A definition may be reused: each inclusion under a parent is compiled into a distinct execution
+ * no builder methods. Building or compiling a definition never invokes a factory, a lifecycle hook, or a runtime
+ * predicate. A definition may be reused: each inclusion under a parent is compiled into a distinct execution
  * occurrence with its own identity and scope.
  *
  * <p><strong>Bound values are plan parameters.</strong> A value passed to {@code bind} already exists when the plan is
- * built, is seeded into the node's scope before its {@code before} slot runs, and is reported as a plan parameter. A
- * value that only exists while the test runs — a started container, a client, a temporary directory — is created in
- * the {@code before} slot and stored with {@link Context#put(String, Object)}; runtime context entries are never
- * reported.
+ * built, is seeded into the node's scope before its {@code before} task runs, and is reported as a plan parameter. A
+ * value that only exists while the test runs — a started container, a client, a temporary directory — is created in a
+ * {@code before} task and stored with {@link Context#put(Key, Object)}; runtime context entries are never reported.
  *
  * <p>User-provided objects are opaque to Paramixel: callers are responsible for the thread safety of anything they
  * capture or share.
  *
  * @see Sequential
  * @see Parallel
- * @see Repeat
  * @see TaskBuilder
  */
-public sealed interface Task permits Sequential, Parallel, Repeat {
+public sealed interface Task extends TaskSource permits Sequential, Parallel {
 
     /**
      * Returns the display name.
@@ -78,65 +75,53 @@ public sealed interface Task permits Sequential, Parallel, Repeat {
     String name();
 
     /**
-     * Returns how this task's direct children are executed.
-     *
-     * @return the execution mode; never {@code null}
-     */
-    ExecutionMode mode();
-
-    /**
-     * Returns the concurrency budget of this task's direct children.
-     *
-     * <p>The budget is a cap, not a reservation: the pool's capacity bounds how many direct children of parallel tasks
-     * hold a permit from it at one time, while {@code paramixel.workers} bounds how many task callbacks execute at
-     * once.
-     *
-     * @return the pool of a {@link Parallel} task, or an empty optional
-     */
-    Optional<Pool> pool();
-
-    /**
-     * Returns whether a non-passing direct child stops later direct children of a sequential task.
-     *
-     * <p>{@code true} is the default {@code dependent} policy. {@code false} is the {@code independent} policy: later
-     * children are still attempted, while global cancellation, timeout, and fatal runner abort still override
-     * continuation. The flag is always {@code true} for a {@link Parallel} task, which has no continuation policy.
-     *
-     * @return {@code true} when the task's direct children are dependent
-     */
-    boolean dependent();
-
-    /**
      * Returns the direct children in resolved order.
      *
-     * <p>Phase subtrees are not children: a subtree given to {@code before} or {@code after} belongs to that node's
-     * before or after slot and is reported there.
+     * <p>Phase tasks are not children: a task given to {@code before} or {@code after} belongs to that node's before
+     * or after slot and is reported there.
      *
      * @return the immutable ordered children; never {@code null}
      */
     List<Task> children();
 
     /**
-     * Returns the anchor class this definition resolved its hook identifiers against.
+     * Returns the hook of a leaf task.
      *
-     * <p>The anchor is named once at the definition root and inherited by the builders attached to it. A task attached
-     * from another definition keeps that definition's anchor. Discovery compares the root's anchor with the declaring
-     * class of the factory that produced it.
+     * <p>The hook is present only on a leaf created by {@code step(name, hook)}, {@code before(name, hook)}, or
+     * {@code after(name, hook)}. A leaf has no children, no before or after slot, and no settings.
      *
-     * @return the anchor, or an empty optional for a definition that names none
+     * @return the hook, or an empty optional for a non-leaf task
      */
-    Optional<Class<?>> anchor();
+    Optional<Hook> hook();
+
+    /**
+     * Returns the {@code before} task of this node.
+     *
+     * @return the slot, or an empty optional when the node declares no {@code before}
+     */
+    Optional<Task> before();
+
+    /**
+     * Returns the {@code after} task of this node.
+     *
+     * <p>The slot runs once the node has started, whatever failed before it. An {@code after} task runs completely
+     * under its own semantics; a {@link Sequential} cleanup task is dependent by default, so a failing cleanup step
+     * skips the later ones. Use {@link SequentialBuilder#independent()} when every cleanup step must run.
+     *
+     * @return the slot, or an empty optional when the node declares no {@code after}
+     */
+    Optional<Task> after();
 
     /**
      * Returns the values seeded into this task's scope at the start of every attempt.
      *
      * <p>A bound value is captured when the definition is authored, so the same object is handed to every attempt. A
-     * value that must be re-created per attempt belongs in a {@code before} slot with
-     * {@link Context#put(String, Object)}, not here.
+     * value that must be re-created per attempt belongs in a {@code before} task with
+     * {@link Context#put(Key, Object)}, not here.
      *
      * @return the immutable bindings, in declaration order; never {@code null}
      */
-    Map<String, Object> bindings();
+    Map<Key<?>, Object> bindings();
 
     /**
      * Returns the rendered plan parameters of this node.
@@ -150,34 +135,6 @@ public sealed interface Task permits Sequential, Parallel, Repeat {
     Map<String, String> parameters();
 
     /**
-     * Returns the {@code before} slot of this node.
-     *
-     * @return the slot, or an empty optional when the node declares no {@code before}
-     * @see PhaseHook
-     */
-    Optional<PhaseHook> before();
-
-    /**
-     * Returns the {@code after} slot of this node.
-     *
-     * <p>The slot runs once the node has started, whatever failed before it. An {@code after} subtree runs completely
-     * under its own semantics; a {@link Sequential} cleanup subtree is {@link SequentialBuilder#dependent() dependent}
-     * by default, so a failing cleanup step skips the later ones. Use {@link SequentialBuilder#independent()} when every
-     * cleanup step must run.
-     *
-     * @return the slot, or an empty optional when the node declares no {@code after}
-     * @see PhaseHook
-     */
-    Optional<PhaseHook> after();
-
-    /**
-     * Returns the body operation, if this task has one.
-     *
-     * @return the body, or an empty optional for a pure group
-     */
-    Optional<TaskCallback> body();
-
-    /**
      * Returns the declared tags.
      *
      * @return the immutable tags; never {@code null}
@@ -185,18 +142,21 @@ public sealed interface Task permits Sequential, Parallel, Repeat {
     List<String> tags();
 
     /**
-     * Returns the shuffle seed applied to this task's direct children.
+     * Returns whether this task's direct children are shuffled.
      *
-     * @return the seed, or an empty optional when the children are not shuffled
+     * <p>Shuffling is an opt-in flag with no seed of its own; the single run seed is reported in
+     * {@link Result#shuffleSeed()}.
+     *
+     * @return {@code true} when the direct children are shuffled
      */
-    Optional<Long> shuffleSeed();
+    boolean shuffle();
 
     /**
      * Returns the runtime condition that gates this task's normal work.
      *
      * @return the condition, or an empty optional
      */
-    Optional<Predicate<Context>> condition();
+    Optional<Condition> onlyIf();
 
     /**
      * Returns the cooperative timeout of this task and its subtree.
@@ -224,26 +184,15 @@ public sealed interface Task permits Sequential, Parallel, Repeat {
      *
      * @return the lock name, or an empty optional
      */
-    Optional<String> exclusiveLock();
+    Optional<String> isolated();
 
     /**
-     * Returns whether this task is a pure no-op that runs no user code: no body, no children, no {@code before} or
-     * {@code after} slot, no condition, and no repeat policy.
+     * Returns this task as a task source.
      *
-     * <p>Execution metadata such as a timeout, retry policy, exclusive lock, pool, tags, or shuffle seed does not count
-     * as work: it only governs how work runs, so a task that declares nothing else is still empty.
-     *
-     * <p>An empty named task is allowed and passes when admitted; optional strict diagnostics may warn about it.
-     *
-     * @return {@code true} when the task declares no work
-     */
-    boolean isEmpty();
-
-    /**
-     * Returns a short description of this node, for diagnostics only.
-     *
-     * @return the description; never {@code null}
+     * @return this task; never {@code null}
      */
     @Override
-    String toString();
+    default Task toTask() {
+        return this;
+    }
 }

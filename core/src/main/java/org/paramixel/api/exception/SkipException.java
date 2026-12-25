@@ -21,7 +21,7 @@ import nonapi.org.paramixel.support.Arguments;
 
 /**
  * Signals that a task deliberately does not run, so it should be marked
- * {@link org.paramixel.api.Status.Kind#SKIPPED} with a reason.
+ * {@link org.paramixel.api.Outcome#SKIPPED} with a reason.
  *
  * <p>A skip is an author decision, not a failure and not an assumption abort. The runtime records the occurrence as
  * {@code SKIPPED}; whether that fails a build is a run-level policy
@@ -42,7 +42,7 @@ public final class SkipException extends ParamixelException {
      * @throws NullPointerException if {@code message} is {@code null}
      * @throws IllegalArgumentException if {@code message} is blank
      */
-    public SkipException(final String message) {
+    private SkipException(final String message) {
         super(Objects.requireNonNull(message, "message is null"));
         Arguments.requireNonBlank(message, "message is blank");
     }
@@ -55,7 +55,7 @@ public final class SkipException extends ParamixelException {
      * @throws NullPointerException if {@code message} or {@code cause} is {@code null}
      * @throws IllegalArgumentException if {@code message} is blank
      */
-    public SkipException(final String message, final Throwable cause) {
+    private SkipException(final String message, final Throwable cause) {
         super(Objects.requireNonNull(message, "message is null"), Objects.requireNonNull(cause, "cause is null"));
         Arguments.requireNonBlank(message, "message is blank");
     }

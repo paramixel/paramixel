@@ -20,11 +20,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.paramixel.api.support.RepeatPolicy;
 
 /**
  * Structural tests for the immutable definition model and the authoring surface.
@@ -34,9 +33,9 @@ class TaskDefinitionTest {
     @Test
     @DisplayName("build snapshots are independent of later builder mutation")
     void builderSnapshotIsIndependent() {
-        final var builder = Sequential.builder("root").step("one", () -> {});
+        final var builder = Sequential.builder("root").step("one", context -> {});
         final Task first = builder.build();
-        builder.step("two", () -> {});
+        builder.step("two", context -> {});
         final Task second = builder.build();
 
         assertThat(first.children()).hasSize(1);
@@ -45,22 +44,24 @@ class TaskDefinitionTest {
     }
 
     @Test
-    @DisplayName("a step builder is held until the parent is built")
-    void stepBuilderIsHeldUntilBuild() {
-        final var child = Sequential.builder("child").step("one", () -> {});
+    @DisplayName("a step builder is snapshotted immediately, so later changes do not reach the parent")
+    void stepBuilderIsSnapshottedImmediately() {
+        final var child = Sequential.builder("child").step("one", context -> {});
         final var parent = Sequential.builder("parent").step(child);
-        child.step("two", () -> {});
+        child.step("two", context -> {});
 
         final Task parentTask = parent.build();
         assertThat(parentTask.children()).hasSize(1);
-        assertThat(parentTask.children().get(0).children()).hasSize(2);
+        assertThat(parentTask.children().get(0).children()).hasSize(1);
     }
 
     @Test
     @DisplayName("reusing one definition materializes distinct occurrences")
     void definitionReuseYieldsDistinctOccurrences() {
-        final Task shared = Sequential.builder("shared").step("body", () -> {}).build();
-        final Task root = Parallel.builder("root", Pool.named("p"))
+        final Task shared =
+                Sequential.builder("shared").step("body", context -> {}).build();
+        final Task root = Parallel.builder("root")
+                .pool(Pool.named("p"))
                 .step(shared)
                 .step(shared)
                 .build();
@@ -74,7 +75,7 @@ class TaskDefinitionTest {
         assertThat(children).hasSize(2);
         assertThat(children.get(0).occurrenceId()).isNotEqualTo(children.get(1).occurrenceId());
         assertThat(children.get(0).definitionId()).isEqualTo(children.get(1).definitionId());
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
     }
 
     @Test
@@ -91,14 +92,10 @@ class TaskDefinitionTest {
         assertThatThrownBy(() -> Sequential.builder("x").isolated("bad name"))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> Sequential.builder("x").tags(" ")).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> Sequential.builder("x").each(List.of(1, 2), item -> null))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("null");
-        assertThatThrownBy(() -> Sequential.builder("x")
-                        .repeat("r", repeat -> repeat.step("s", () -> {}))
-                        .build())
+        assertThatThrownBy(() -> RepeatPolicy.builder().build())
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("maxIterations");
+        assertThatThrownBy(() -> RepeatPolicy.times(0)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
@@ -113,31 +110,42 @@ class TaskDefinitionTest {
     }
 
     @Test
-    @DisplayName("removed execution types are unavailable")
-    void removedExecutionTypesAreUnavailable() {
-        assertThatThrownBy(() -> Class.forName("org.paramixel.api.action.Action"))
-                .isInstanceOf(ClassNotFoundException.class);
-        assertThatThrownBy(() -> Class.forName("org.paramixel.api.Descriptor"))
-                .isInstanceOf(ClassNotFoundException.class);
-        assertThatThrownBy(() -> Class.forName("nonapi.org.paramixel.Engine"))
-                .isInstanceOf(ClassNotFoundException.class);
+    @DisplayName("Task is a sealed interface permitting exactly Sequential and Parallel")
+    void taskIsSealedOverTwoNodeKinds() {
+        assertThat(Task.class.isSealed()).isTrue();
+        assertThat(Task.class.getPermittedSubclasses()).containsExactlyInAnyOrder(Sequential.class, Parallel.class);
     }
 
     @Test
-    @DisplayName("each expands eagerly at definition time without running bodies")
-    void eachExpandsEagerly() {
-        final AtomicInteger bodyRuns = new AtomicInteger();
-        final List<String> iterated = new ArrayList<>();
-        final Task definition = Sequential.builder("matrix")
-                .each(List.of("a", "b", "c"), item -> {
-                    iterated.add(item);
-                    return Sequential.builder(item).step("body", bodyRuns::incrementAndGet);
-                })
+    @DisplayName("a leaf is created only by a named hook and has no settings")
+    void leafRepresentation() {
+        final Task task = Sequential.builder("root")
+                .before("setup", context -> {})
+                .step("work", context -> {})
+                .after("cleanup", context -> {})
                 .build();
+        final Task leaf = task.children().get(0);
 
-        assertThat(iterated).containsExactly("a", "b", "c");
-        assertThat(definition.children()).hasSize(3);
-        assertThat(bodyRuns).hasValue(0);
+        assertThat(leaf).isInstanceOf(Sequential.class);
+        assertThat(leaf.name()).isEqualTo("work");
+        assertThat(leaf.hook()).isPresent();
+        assertThat(leaf.children()).isEmpty();
+        assertThat(leaf.before()).isEmpty();
+        assertThat(leaf.after()).isEmpty();
+        assertThat(leaf.bindings()).isEmpty();
+        assertThat(leaf.tags()).isEmpty();
+        assertThat(leaf.shuffle()).isFalse();
+        assertThat(leaf.onlyIf()).isEmpty();
+        assertThat(leaf.timeout()).isEmpty();
+        assertThat(leaf.retry()).isEmpty();
+        assertThat(leaf.repeat()).isEmpty();
+        assertThat(leaf.isolated()).isEmpty();
+
+        assertThat(task.before().orElseThrow().hook()).isPresent();
+        assertThat(task.after().orElseThrow().hook()).isPresent();
+        assertThat(task.hook()).isEmpty();
+        assertThat(((Sequential) task).independent()).isFalse();
+        assertThat(((Sequential) leaf).independent()).isFalse();
     }
 
     @Test
@@ -145,82 +153,50 @@ class TaskDefinitionTest {
     void constructionIsSideEffectFree() {
         final AtomicInteger callbackCalls = new AtomicInteger();
         final Task definition = Sequential.builder("group")
-                .before(callbackCalls::incrementAndGet)
-                .step("body", callbackCalls::incrementAndGet)
-                .after(callbackCalls::incrementAndGet)
+                .before("before", context -> callbackCalls.incrementAndGet())
+                .step("body", context -> callbackCalls.incrementAndGet())
+                .after("after", context -> callbackCalls.incrementAndGet())
                 .build();
 
         assertThat(callbackCalls).hasValue(0);
         assertThat(definition.children()).hasSize(1);
+        assertThat(definition.before()).isPresent();
+        assertThat(definition.after()).isPresent();
     }
 
     @Test
-    @DisplayName("a task may have a body and children, and an empty task is allowed")
-    void bodyAndChildrenCoexist() {
-        final Task withBoth = Sequential.builder("both")
-                .step("body", () -> {}, children -> children.step("nested", () -> {}))
-                .build();
-        assertThat(withBoth.children()).hasSize(1);
-        assertThat(withBoth.children().get(0).body()).isPresent();
-        assertThat(withBoth.children().get(0).children()).hasSize(1);
-        assertThat(Sequential.builder("empty").build().isEmpty()).isTrue();
-    }
-
-    @Test
-    @DisplayName("an unseeded shuffle chooses its seed on the first build and later builds reuse it")
-    void unseededShuffleSeedIsChosenOnce() {
-        final var builder = Sequential.builder("root")
-                .step("a", () -> {})
-                .step("b", () -> {})
-                .shuffle();
-
-        final var first = builder.build();
-        final var second = builder.build();
-
-        assertThat(first.shuffleSeed()).isPresent();
-        assertThat(second.shuffleSeed()).isEqualTo(first.shuffleSeed());
-    }
-
-    @Test
-    @DisplayName("the most recent shuffle call wins: shuffle() discards an earlier explicit seed")
-    void unseededShuffleDiscardsEarlierSeed() {
-        final long explicit = 42L;
-
-        final var reseeded = Sequential.builder("root")
-                .step("a", () -> {})
-                .step("b", () -> {})
-                .shuffle(explicit)
+    @DisplayName("a shuffle is an opt-in flag with no seed of its own")
+    void shuffleIsAFlag() {
+        final var task = Sequential.builder("root")
                 .shuffle()
-                .build();
-        final var seeded = Sequential.builder("root")
-                .step("a", () -> {})
-                .step("b", () -> {})
-                .shuffle()
-                .shuffle(explicit)
+                .step("a", context -> {})
+                .step("b", context -> {})
                 .build();
 
-        assertThat(reseeded.shuffleSeed())
-                .isPresent()
-                .hasValueSatisfying(seed -> assertThat(seed).isNotEqualTo(explicit));
-        assertThat(seeded.shuffleSeed()).hasValue(explicit);
+        assertThat(task.shuffle()).isTrue();
+        assertThat(Sequential.builder("root").build().shuffle()).isFalse();
     }
 
     @Test
     @DisplayName("execution metadata alone does not make a task non-empty")
     void executionMetadataIsNotWork() {
-        assertThat(Sequential.builder("lock-only").isolated("db").build().isEmpty())
-                .isTrue();
-        assertThat(Sequential.builder("timeout-only")
+        assertThat(diagnosticsFor(Sequential.builder("lock-only").isolated("db").build()))
+                .anySatisfy(diagnostic -> assertThat(diagnostic).contains("EMPTY_TASK"));
+        assertThat(diagnosticsFor(Sequential.builder("timeout-only")
                         .timeout(Duration.ofSeconds(1))
-                        .build()
-                        .isEmpty())
-                .isTrue();
-        assertThat(Sequential.builder("tags-only").tags("smoke").build().isEmpty())
-                .isTrue();
-        assertThat(Sequential.builder("with-body")
-                        .step("work", () -> {})
-                        .build()
-                        .isEmpty())
-                .isFalse();
+                        .build()))
+                .anySatisfy(diagnostic -> assertThat(diagnostic).contains("EMPTY_TASK"));
+        assertThat(diagnosticsFor(Sequential.builder("tags-only").tags("smoke").build()))
+                .anySatisfy(diagnostic -> assertThat(diagnostic).contains("EMPTY_TASK"));
+        assertThat(diagnosticsFor(Sequential.builder("with-hook")
+                        .step("work", context -> {})
+                        .build()))
+                .noneMatch(diagnostic -> diagnostic.contains("EMPTY_TASK"));
+    }
+
+    private static java.util.List<String> diagnosticsFor(final Task task) {
+        return Runner.builder().listener(Listener.NOOP).build().run(task).diagnostics().stream()
+                .map(Object::toString)
+                .toList();
     }
 }

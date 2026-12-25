@@ -23,12 +23,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
+import nonapi.org.paramixel.ConfigurationSupport;
 import nonapi.org.paramixel.discovery.FactoryScanner;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -40,10 +40,12 @@ import org.paramixel.api.discoveryfixtures.DiscoveryFixtures;
 import org.paramixel.api.discoveryfixtures.InvalidFactoryFixture;
 import org.paramixel.api.discoveryfixtures.InvalidTagFixture;
 import org.paramixel.api.discoveryfixtures.SkippingFactoryFixture;
+import org.paramixel.api.discoveryfixtures.TagInheritanceFixture;
 import org.paramixel.api.exception.CompilationException;
 import org.paramixel.api.exception.ConfigurationException;
-import org.paramixel.api.exception.ResolverException;
 import org.paramixel.api.selector.Selector;
+import org.paramixel.api.support.RepeatPolicy;
+import org.paramixel.api.support.RetryPolicy;
 
 /**
  * Factory discovery, hook behavior, and selection.
@@ -54,14 +56,18 @@ class DiscoveryTest {
     private static final int SHUFFLE_SEED_SWEEP = 8;
 
     private static final ConcurrentLinkedQueue<List<String>> REPEAT_TAGS = new ConcurrentLinkedQueue<>();
-    private static final Task SHARED_TAGGED_TASK = Repeat.builder("shared")
-            .maxIterations(2)
-            .until((context, status) -> {
-                REPEAT_TAGS.add(context.tags());
-                return true;
-            })
+    private static final Key<Object> SENTINEL = Key.of("sentinel", Object.class);
+
+    private static final Task SHARED_TAGGED_TASK = Sequential.builder("shared")
+            .repeat(RepeatPolicy.builder()
+                    .maxIterations(2)
+                    .until((context, status) -> {
+                        REPEAT_TAGS.add(context.tags());
+                        return true;
+                    })
+                    .build())
             .tags("local", "overlap")
-            .step(Sequential.builder("child").tags("child").step("work", () -> {}))
+            .step(Sequential.builder("child").tags("child").step("work", context -> {}))
             .build();
 
     private static Selector fixtures() {
@@ -125,11 +131,11 @@ class DiscoveryTest {
     void discoveryComposesRoot() {
         final var result = runner().run(fixtures());
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         // Discovered factories share a parallel pool, so only the hook boundaries and the participant set are defined.
         assertThat(DiscoveryFixtures.RECORDED).hasSize(4);
-        assertThat(DiscoveryFixtures.RECORDED.get(0)).isEqualTo("beforeAll");
-        assertThat(DiscoveryFixtures.RECORDED.get(3)).isEqualTo("afterAll");
+        assertThat(DiscoveryFixtures.RECORDED.get(0)).isEqualTo("beforeRun");
+        assertThat(DiscoveryFixtures.RECORDED.get(3)).isEqualTo("afterRun");
         assertThat(DiscoveryFixtures.RECORDED.subList(1, 3)).containsExactlyInAnyOrder("alpha", "beta");
         assertThat(result.root().orElseThrow().name()).isEqualTo("Paramixel");
     }
@@ -145,19 +151,19 @@ class DiscoveryTest {
                 .build()
                 .run(fixtures());
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(discoveredOrder(result)).containsExactly("beta", "alpha");
-        assertThat(DiscoveryFixtures.RECORDED).containsExactly("beforeAll", "beta", "alpha", "afterAll");
+        assertThat(DiscoveryFixtures.RECORDED).containsExactly("beforeRun", "beta", "alpha", "afterRun");
     }
 
     @Test
-    void aFailingAfterAllHookDoesNotPreventTheNextAfterAllHookFromRunning() {
-        DiscoveryFixtures.failAfterAll = true;
+    void aFailingAfterRunHookDoesNotPreventTheNextAfterRunHookFromRunning() {
+        DiscoveryFixtures.failAfterRun = true;
 
         final var result = runner().run(fixtures());
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.FAILED);
-        assertThat(DiscoveryFixtures.RECORDED).endsWith("failingAfterAll", "afterAll");
+        assertThat(result.status().outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(DiscoveryFixtures.RECORDED).endsWith("failingAfterRun", "afterRun");
     }
 
     @Test
@@ -188,7 +194,7 @@ class DiscoveryTest {
     void nullFactoryIsSkipped() {
         final var result = runner().run(fixtures());
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(DiscoveryFixtures.RECORDED).doesNotContain("skipping");
     }
 
@@ -199,8 +205,8 @@ class DiscoveryTest {
         final var runner = Runner.builder()
                 .listener(new Listener() {
                     @Override
-                    public void onWarning(final String message) {
-                        warnings.add(message);
+                    public void onDiagnostic(final Diagnostic diagnostic) {
+                        warnings.add(diagnostic.toString());
                     }
                 })
                 .configuration(Configuration.of(Map.of(Configuration.ANSI, "false")))
@@ -209,12 +215,12 @@ class DiscoveryTest {
         final var result = runner.run(fixtures());
 
         final var location = SkippingFactoryFixture.class.getName() + "#factory";
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(warnings)
                 .anySatisfy(warning -> assertThat(warning).contains(location).contains("returned null"));
         assertThat(result.diagnostics())
-                .anySatisfy(
-                        diagnostic -> assertThat(diagnostic).contains(location).contains("returned null"));
+                .anySatisfy(diagnostic ->
+                        assertThat(diagnostic.toString()).contains(location).contains("returned null"));
     }
 
     @Test
@@ -231,13 +237,28 @@ class DiscoveryTest {
                     .build()) {
                 final var result = runner.run(selector);
 
-                assertThat(result.status().kind()).isEqualTo(Status.Kind.SKIPPED);
+                assertThat(result.status().outcome()).isEqualTo(Outcome.SKIPPED);
                 assertThat(result.root()).isEmpty();
                 assertThat(result.exitCode()).isEqualTo(failIfNoTests ? 1 : 0);
-                assertThat(result.diagnostics()).anyMatch(diagnostic -> diagnostic.contains("returned null"));
+                assertThat(result.diagnostics())
+                        .anyMatch(diagnostic -> diagnostic.toString().contains("returned null"));
                 assertThat(DiscoveryFixtures.RECORDED).isEmpty();
             }
         }
+    }
+
+    @Test
+    @DisplayName("factory @Tag values are inherited into the root tags after builder tags without duplicates")
+    void factoryTagsAreInheritedWithoutDuplicates() {
+        final var result = runner().run(
+                        Selector.builder().classOf(TagInheritanceFixture.class).build());
+
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
+        final var root = discoveryTasks(result).children().get(0);
+        assertThat(root.tags()).containsExactly("own", "shared", "annotation");
+        assertThat(root.children())
+                .singleElement()
+                .satisfies(run -> assertThat(run.tags()).isEmpty());
     }
 
     @Test
@@ -251,7 +272,7 @@ class DiscoveryTest {
 
         final var result = runner().run(selector);
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(DiscoveryFixtures.RECORDED).contains("alpha").doesNotContain("beta");
     }
 
@@ -265,20 +286,20 @@ class DiscoveryTest {
 
         final var result = runner().run(selector);
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(discoveredOrder(result)).containsExactly("inherited");
         assertThat(DiscoveryFixtures.RECORDED).containsOnlyOnce("inherited");
     }
 
     @Test
     @DisplayName("a failing before-all hook skips the factories but after-all still runs")
-    void beforeAllFailureStillRunsAfterAll() {
-        DiscoveryFixtures.failBeforeAll = true;
+    void beforeRunFailureStillRunsAfterRun() {
+        DiscoveryFixtures.failBeforeRun = true;
 
         final var result = runner().run(fixtures());
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.FAILED);
-        assertThat(DiscoveryFixtures.RECORDED).contains("beforeAll", "afterAll").doesNotContain("alpha", "beta");
+        assertThat(result.status().outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(DiscoveryFixtures.RECORDED).contains("beforeRun", "afterRun").doesNotContain("alpha", "beta");
     }
 
     @Test
@@ -288,7 +309,7 @@ class DiscoveryTest {
                 Selector.builder().classOf(InvalidFactoryFixture.class).build();
 
         assertThatThrownBy(() -> runner().run(selector))
-                .isInstanceOf(ResolverException.class)
+                .isInstanceOf(CompilationException.class)
                 .hasMessageContaining("InvalidFactoryFixture");
         assertThat(DiscoveryFixtures.RECORDED).isEmpty();
     }
@@ -296,10 +317,10 @@ class DiscoveryTest {
     @Test
     @DisplayName("direct execution never scans the classpath or runs hooks")
     void directRunSkipsDiscovery() {
-        final var result =
-                runner().run(Sequential.builder("direct").step("work", () -> {}).build());
+        final var result = runner().run(
+                        Sequential.builder("direct").step("work", context -> {}).build());
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(DiscoveryFixtures.RECORDED).isEmpty();
     }
 
@@ -310,11 +331,11 @@ class DiscoveryTest {
 
         final var result = runner().run(selector);
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.SKIPPED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.SKIPPED);
         assertThat(result.exitCode()).isEqualTo(1);
         assertThat(result.root()).isEmpty();
         assertThat(result.diagnostics())
-                .anySatisfy(diagnostic -> assertThat(diagnostic).contains("No @Paramixel.TaskFactory"));
+                .anySatisfy(diagnostic -> assertThat(diagnostic.toString()).contains("No @Paramixel.TaskFactory"));
     }
 
     @Test
@@ -376,7 +397,7 @@ class DiscoveryTest {
 
         final var result = runner.run(selector);
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.CANCELED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.CANCELED);
         assertThat(DiscoveryFixtures.RECORDED).doesNotContain("close-during-discovery");
     }
 
@@ -398,12 +419,12 @@ class DiscoveryTest {
     void canceledDiscoveryDiscardsValidAndInvalidDefinitions() {
         for (Class<?> fixture :
                 List.of(CloseDuringDiscoveryFixture.class, CanceledPlanFactory.class, CanceledBuilderFactory.class)) {
-            final var completed = new ArrayList<Optional<Task>>();
+            final var completed = new ArrayList<Task>();
             try (var runner = Runner.builder()
                     .configuration(Configuration.of(Map.of(Configuration.FAIL_IF_NO_TESTS, "false")))
                     .listener(new Listener() {
                         @Override
-                        public void onDiscoveryCompleted(final Optional<Task> root) {
+                        public void onDiscoveryCompleted(final Task root) {
                             completed.add(root);
                         }
                     })
@@ -411,7 +432,7 @@ class DiscoveryTest {
                 DiscoveryFixtures.factoryHook = runner::close;
                 final var result =
                         runner.run(Selector.builder().classOf(fixture).build());
-                assertThat(completed).containsExactly(Optional.empty());
+                assertThat(completed).isEmpty();
                 assertThat(result.root()).isEmpty();
                 assertThat(result.status().isCanceled()).isTrue();
                 assertThat(result.exitCode()).isEqualTo(1);
@@ -465,7 +486,10 @@ class DiscoveryTest {
         @Paramixel.TaskFactory
         public static Task factory() {
             DiscoveryFixtures.factoryHook.run();
-            return Parallel.builder("invalid", Pool.named("missing")).build();
+            return Parallel.builder("invalid")
+                    .repeat(RepeatPolicy.times(2))
+                    .retry(RetryPolicy.attempts(2))
+                    .build();
         }
     }
 
@@ -473,7 +497,7 @@ class DiscoveryTest {
         @Paramixel.TaskFactory
         public static TaskBuilder<?> factory() {
             DiscoveryFixtures.factoryHook.run();
-            return Sequential.builder("invalid").step("missing");
+            return Sequential.builder("invalid").step("work", context -> {});
         }
     }
 
@@ -504,18 +528,34 @@ class DiscoveryTest {
     }
 
     @Test
+    @DisplayName("DISCOVERY-HOOK-CONFIG: run hooks may declare one Configuration parameter")
+    void runHooksReceiveTheEffectiveConfiguration() {
+        final var result = runner().run(fixtures());
+
+        assertThat(result.status().isPassed()).isTrue();
+        assertThat(DiscoveryFixtures.beforeRunConfiguration)
+                .isNotNull()
+                .satisfies(configuration ->
+                        assertThat(configuration.getBoolean(Configuration.ANSI)).contains(false));
+        assertThat(DiscoveryFixtures.afterRunConfiguration)
+                .isNotNull()
+                .satisfies(configuration ->
+                        assertThat(configuration.getBoolean(Configuration.ANSI)).contains(false));
+    }
+
+    @Test
     void aDualRoleMethodIsRejectedOnlyWhenSelectedAsAFactory() {
         try (var runner = runner()) {
             final var result =
                     runner.run(Selector.builder().classOf(AlphaFixture.class).build());
 
             assertThat(result.status().isPassed()).isTrue();
-            assertThat(DiscoveryFixtures.RECORDED).contains("beforeAll", "alpha", "afterAll");
+            assertThat(DiscoveryFixtures.RECORDED).contains("beforeRun", "alpha", "afterRun");
             assertThat(DiscoveryFixtures.RECORDED).doesNotContain("conflicting-method");
 
             assertThatThrownBy(() -> runner.run(
                             Selector.builder().classOf(ConflictingFactory.class).build()))
-                    .isInstanceOf(ResolverException.class)
+                    .isInstanceOf(CompilationException.class)
                     .hasMessageContaining("cannot be both @Paramixel.TaskFactory and a run hook");
         }
     }
@@ -533,7 +573,7 @@ class DiscoveryTest {
     static final class ConflictingFactory {
 
         @Paramixel.TaskFactory
-        @Paramixel.BeforeAll
+        @Paramixel.BeforeRun
         public static TaskBuilder<?> factory() {
             DiscoveryFixtures.RECORDED.add("conflicting-method");
             return Sequential.builder("conflicting");
@@ -551,7 +591,7 @@ class DiscoveryTest {
             DiscoveryFixtures.factoryHook = runner::close;
             final var result = runner.run(selector);
 
-            assertThat(result.status().kind()).isEqualTo(Status.Kind.CANCELED);
+            assertThat(result.status().outcome()).isEqualTo(Outcome.CANCELED);
             assertThat(result.exitCode()).isEqualTo(1);
             assertThat(result.root()).isEmpty();
             assertThat(result.isQuiescent()).isTrue();
@@ -578,7 +618,7 @@ class DiscoveryTest {
 
             final var result = runner.run(selector);
 
-            assertThat(result.status().kind()).isEqualTo(Status.Kind.CANCELED);
+            assertThat(result.status().outcome()).isEqualTo(Outcome.CANCELED);
             assertThat(admitted).isEmpty();
         }
     }
@@ -589,7 +629,7 @@ class DiscoveryTest {
         final var selector = shuffleFixtures();
         final var unshuffled = runner().run(selector);
 
-        assertThat(unshuffled.shuffleSeed()).isEmpty();
+        assertThat(unshuffled.shuffleSeed()).isPresent();
         final var baseline = discoveredOrder(unshuffled);
         assertThat(baseline).containsExactly("beta", "alpha", "gamma");
 
@@ -598,7 +638,7 @@ class DiscoveryTest {
             final var result = shuffled(seed).run(selector);
 
             assertThat(result.shuffleSeed()).hasValue(seed);
-            assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+            assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
             final var order = discoveredOrder(result);
             assertThat(order).containsExactlyInAnyOrderElementsOf(baseline);
             orders.put(seed, order);
@@ -641,7 +681,7 @@ class DiscoveryTest {
         final var started = new CountDownLatch(1);
         final var release = new CountDownLatch(1);
         final var definition = Sequential.builder("slow")
-                .step("work", () -> {
+                .step("work", context -> {
                     started.countDown();
                     release.await(5, TimeUnit.SECONDS);
                 })
@@ -709,7 +749,7 @@ class DiscoveryTest {
                 Selector.builder().classOf(CloseDuringDiscoveryFixture.class).build();
         DiscoveryFixtures.factoryHook = () -> DiscoveryFixtures.RECORDED.add("selected factory invoked");
         try (var runner = runner()) {
-            assertThat(runner.run(selector).status().kind()).isEqualTo(Status.Kind.PASSED);
+            assertThat(runner.run(selector).status().outcome()).isEqualTo(Outcome.PASSED);
             assertThat(DiscoveryFixtures.RECORDED).contains("selected factory invoked");
         }
     }
@@ -719,7 +759,7 @@ class DiscoveryTest {
         final var selector = Selector.builder().classOf(InvalidTagFixture.class).build();
         try (var runner = runner()) {
             assertThatThrownBy(() -> runner.run(selector))
-                    .isInstanceOf(ResolverException.class)
+                    .isInstanceOf(CompilationException.class)
                     .hasMessageContaining(InvalidTagFixture.class.getName())
                     .hasMessageContaining("value is blank");
         }
@@ -733,7 +773,7 @@ class DiscoveryTest {
         try (var runner = runner()) {
             final var result = runner.run(selector);
             assertThat(result.root()).isEmpty();
-            assertThat(result.status().kind()).isEqualTo(Status.Kind.SKIPPED);
+            assertThat(result.status().outcome()).isEqualTo(Outcome.SKIPPED);
         }
     }
 
@@ -741,7 +781,7 @@ class DiscoveryTest {
     void invalidDiscoveryPoolCapacityFailsBeforeFactories() {
         final var selector =
                 Selector.builder().classOf(CloseDuringDiscoveryFixture.class).build();
-        final var key = Configuration.poolKey("discovery");
+        final var key = ConfigurationSupport.poolKey("discovery");
         DiscoveryFixtures.factoryHook = () -> DiscoveryFixtures.RECORDED.add("factory invoked");
         try (var runner = Runner.builder()
                 .listener(Listener.NOOP)
@@ -761,10 +801,10 @@ class DiscoveryTest {
         DiscoveryFixtures.factoryHook = () -> DiscoveryFixtures.RECORDED.add("factory invoked");
         try (var runner = Runner.builder()
                 .listener(Listener.NOOP)
-                .configuration(Configuration.of(Map.of(Configuration.poolKey("discovery"), "@cores/0")))
+                .configuration(Configuration.of(Map.of(ConfigurationSupport.poolKey("discovery"), "@cores/0")))
                 .pool(Pool.named("discovery"), 1)
                 .build()) {
-            assertThat(runner.run(selector).status().kind()).isEqualTo(Status.Kind.PASSED);
+            assertThat(runner.run(selector).status().outcome()).isEqualTo(Outcome.PASSED);
             assertThat(DiscoveryFixtures.RECORDED).contains("factory invoked");
         }
     }
@@ -810,7 +850,9 @@ class DiscoveryTest {
     @Test
     void buildFailureReleasesTheRunSlot() {
         try (var runner = runner()) {
-            assertThatThrownBy(() -> runner.run(Sequential.builder("invalid").step("missing")))
+            assertThatThrownBy(() -> runner.run(Sequential.builder("invalid")
+                            .repeat(RepeatPolicy.times(2))
+                            .retry(RetryPolicy.attempts(2))))
                     .isInstanceOf(CompilationException.class);
             assertThat(runner.run(Sequential.builder("valid")).status().isPassed())
                     .isTrue();
@@ -818,7 +860,7 @@ class DiscoveryTest {
     }
 
     @Test
-    void discoveryInvokesTheProviderBeforePlanValidationButRunsNoTaskCallbacks() {
+    void discoveryInvokesTheProviderBeforePlanValidationButRunsNoCallbacks() {
         ProviderBeforeValidation.FACTORY_CALLS.set(0);
         ProviderBeforeValidation.TASK_CALLS.set(0);
         final var selector =
@@ -829,7 +871,7 @@ class DiscoveryTest {
                 .build()) {
             assertThatThrownBy(() -> runner.run(selector))
                     .isInstanceOf(CompilationException.class)
-                    .hasMessageContaining("POOL_UNDEFINED");
+                    .hasMessageContaining("RETRY_AND_REPEAT");
         }
         assertThat(ProviderBeforeValidation.FACTORY_CALLS).hasValue(1);
         assertThat(ProviderBeforeValidation.TASK_CALLS).hasValue(0);
@@ -842,14 +884,16 @@ class DiscoveryTest {
         @Paramixel.TaskFactory
         public static Task factory() {
             FACTORY_CALLS.incrementAndGet();
-            return Parallel.builder("invalid-plan", Pool.named("reviewUndefinedPool"))
-                    .step("work", TASK_CALLS::incrementAndGet)
+            return Parallel.builder("invalid-plan")
+                    .repeat(RepeatPolicy.times(2))
+                    .retry(RetryPolicy.attempts(2))
+                    .step("work", context -> TASK_CALLS.incrementAndGet())
                     .build();
         }
     }
 
     private static TaskBuilder<?> throwingBinding() {
-        return Sequential.builder("must not build").bind("sentinel", new Object() {
+        return Sequential.builder("must not build").bind(SENTINEL, new Object() {
             @Override
             public String toString() {
                 throw new AssertionError("the rejected builder rendered a bound value");

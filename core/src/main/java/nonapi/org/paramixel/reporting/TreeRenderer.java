@@ -21,14 +21,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import org.paramixel.api.Failure;
-import org.paramixel.api.Status;
+import org.paramixel.api.Outcome;
 import org.paramixel.api.TaskResult;
 
 /**
  * Renders an immutable result tree as tree-shaped text.
  *
- * <p>Each node is rendered as its name, its scheduling mode and phase qualifiers, then its outcome: the short status
- * label, the elapsed time, the attempt history, and the reason. Ancestors and siblings are drawn with box-drawing
+ * <p>Each node is rendered as its name and phase qualifier, then its outcome: the short status label, the elapsed time,
+ * the attempt history, and the reason. Ancestors and siblings are drawn with box-drawing
  * connectors at the left margin, so the hierarchy is visible without padding status labels into a fixed column.
  *
  * <p>Two modes keep the console honest and the reports complete:
@@ -123,9 +123,6 @@ final class TreeRenderer {
         final var superseded = attemptInfo != null && attemptInfo.superseded() ? " — superseded" : "";
         final var history = historyOf(attempts);
         final var message = result.reason().map(reason -> " — " + reason).orElse("");
-        final var modeText = result.kind() == TaskResult.Kind.TASK && schedulesChildren(result)
-                ? " (" + result.mode().name().toLowerCase(Locale.ROOT) + ")"
-                : "";
         // A subtree given to a before or after slot is rendered under its owner and labelled with that phase. Plan
         // parameters are report-only, so they never appear on a console line.
         final var slotText = result.slot() == TaskResult.Slot.CHILD
@@ -136,7 +133,6 @@ final class TreeRenderer {
                 + connector
                 + attemptPrefix
                 + result.name()
-                + modeText
                 + slotText
                 + " "
                 + console.label(result.status())
@@ -148,8 +144,8 @@ final class TreeRenderer {
         final var children = visibleChildren(result, mode, attempts);
         for (int i = 0; i < children.size(); i++) {
             final var child = children.get(i);
-            final var childInfo = child.kind() == TaskResult.Kind.ATTEMPT
-                    ? new AttemptInfo(child.attemptIndex(), attempts.size(), child.attemptIndex() < attempts.size())
+            final var childInfo = child.nodeType() == TaskResult.NodeType.ATTEMPT
+                    ? new AttemptInfo(child.attempt(), attempts.size(), child.attempt() < attempts.size())
                     : null;
             append(lines, child, childPrefix, i == children.size() - 1, false, console, mode, childInfo);
         }
@@ -195,28 +191,9 @@ final class TreeRenderer {
         return console.elapsed(elapsed);
     }
 
-    /**
-     * Returns whether a result schedules child tasks.
-     *
-     * <p>A mode describes how children are scheduled, so it says nothing about a leaf task that only runs a body.
-     * Attempt nodes are history rather than structure and are looked through: a retried group still has children, and
-     * a retried leaf still has none.
-     *
-     * @param result the result to inspect; must not be {@code null}
-     * @return {@code true} when the result schedules at least one child task
-     */
-    private static boolean schedulesChildren(final TaskResult result) {
-        for (TaskResult child : result.children()) {
-            if (child.kind() == TaskResult.Kind.TASK || schedulesChildren(child)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private static List<TaskResult> attemptsOf(final TaskResult result) {
         return result.children().stream()
-                .filter(child -> child.kind() == TaskResult.Kind.ATTEMPT)
+                .filter(child -> child.nodeType() == TaskResult.NodeType.ATTEMPT)
                 .toList();
     }
 
@@ -225,7 +202,7 @@ final class TreeRenderer {
             return "";
         }
         final var failed = attempts.stream()
-                .filter(attempt -> attempt.status().kind() != Status.Kind.PASSED)
+                .filter(attempt -> attempt.status().outcome() != Outcome.PASSED)
                 .count();
         final var note = attempts.size() + " attempts" + (failed == 0 ? "" : ", " + failed + " failed");
         return " — " + note;

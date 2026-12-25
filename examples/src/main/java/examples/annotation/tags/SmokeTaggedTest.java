@@ -24,12 +24,9 @@ import org.paramixel.api.Task;
 /**
  * Example factory tagged as {@code "smoke"} for tag-based selection.
  *
- * <p>The annotation feeds discovery; the builder call feeds the compiled task's own metadata. Tags select suites, not
- * hooks, so the hook below is not tagged.
+ * <p>The annotation is the only source of tags; tags select suites, not hooks, so the step below is not tagged.
  */
 public class SmokeTaggedTest {
-
-    private static final String ID_TEST = "test";
 
     /**
      * Returns a definition tagged as {@code "smoke"}.
@@ -39,9 +36,8 @@ public class SmokeTaggedTest {
     @Paramixel.TaskFactory
     @Paramixel.Tag("smoke")
     public static Task factory() {
-        return Sequential.builder(SmokeTaggedTest.class, "SmokeTaggedTest")
-                .tags("smoke")
-                .step(ID_TEST)
+        return Sequential.builder("SmokeTaggedTest")
+                .step("test", SmokeTaggedTest::test)
                 .build();
     }
 
@@ -50,8 +46,7 @@ public class SmokeTaggedTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TEST)
-    public static void test(final Context context) {
+    private static void test(final Context context) {
         // Intentionally empty
     }
 }

@@ -21,20 +21,22 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * The outcome of one execution occurrence, phase, or attempt.
+ * The terminal outcome of one execution occurrence, phase, or attempt, with an optional human-readable reason and an
+ * optional throwable.
  *
- * <p>A status is a {@link Kind} plus an optional human-readable reason and an optional throwable. Instances are
- * immutable; compare with {@link #kind()} rather than with the canonical constants, because a status that carries a
- * message is not equal to the message-free constant.
+ * <p>A status holds an {@link Outcome} only; in-flight lifecycle position is reported by
+ * {@link TaskEvent#phase()} and {@link TaskResult#phases()}. Instances are immutable; compare with
+ * {@link #outcome()} rather than with message-carrying instances, because a status that carries a message is not equal
+ * to the message-free status for the same outcome.
  *
- * <p>Two kinds are easy to confuse and are deliberately distinct:
+ * <p>Two outcomes are easy to confuse and are deliberately distinct:
  *
  * <ul>
- *   <li>{@link Kind#ABORTED} — the test code decided that a precondition or assumption did not hold
+ *   <li>{@link Outcome#ABORTED} — the test code decided that a precondition or assumption did not hold
  *       ({@link org.paramixel.api.exception.AbortException}). The task is not a failure and not a cancellation.</li>
- *   <li>{@link Kind#CANCELED} — the run, a shutdown, or a timeout on an enclosing task stopped this task
+ *   <li>{@link Outcome#CANCELED} — the run, a shutdown, or a timeout on an enclosing task stopped this task
  *       cooperatively. The task never produced a verdict of its own. A task whose own timeout expires is
- *       {@link #FAILED} with an explicit timeout reason; only its descendants are {@link Kind#CANCELED}.</li>
+ *       {@link Outcome#FAILED} with an explicit timeout reason; only its descendants are {@link Outcome#CANCELED}.</li>
  * </ul>
  *
  * <p>Aggregation uses the fixed severity order {@code FAILED > CANCELED > ABORTED > SKIPPED > PASSED}
@@ -42,117 +44,23 @@ import java.util.Optional;
  */
 public final class Status {
 
-    /**
-     * The kind of a status.
-     *
-     * <p>{@link #severity()} orders kinds for aggregation; higher values are more severe.
-     */
-    public enum Kind {
-
-        /** The occurrence is compiled but has not been admitted. */
-        PENDING(false, 0),
-
-        /** Execution has started and has not reached a terminal kind. */
-        RUNNING(false, 0),
-
-        /** Every required phase succeeded. */
-        PASSED(true, 1),
-
-        /** Deliberately not executed: condition false, dependency unsatisfied, selection, or stop policy. */
-        SKIPPED(true, 2),
-
-        /** An assumption or precondition abort signal ({@link org.paramixel.api.exception.AbortException}). */
-        ABORTED(true, 3),
-
-        /** Cooperative cancellation or run shutdown; also the descendants of a task whose timeout expired. */
-        CANCELED(true, 4),
-
-        /** An operation, validation-at-runtime, timeout, or finalization failed. */
-        FAILED(true, 5);
-
-        private final boolean terminal;
-        private final int severity;
-
-        Kind(final boolean terminal, final int severity) {
-            this.terminal = terminal;
-            this.severity = severity;
-        }
-
-        /**
-         * Returns whether this kind is terminal.
-         *
-         * @return {@code true} for {@code PASSED}, {@code SKIPPED}, {@code ABORTED}, {@code CANCELED} and
-         *     {@code FAILED}
-         */
-        public boolean isTerminal() {
-            return terminal;
-        }
-
-        /**
-         * Returns the aggregation severity of this kind.
-         *
-         * @return the severity; higher values are more severe
-         */
-        public int severity() {
-            return severity;
-        }
-    }
-
-    /** The occurrence is compiled but has not been admitted. */
-    public static final Status PENDING = new Status(Kind.PENDING, null, null);
-
-    /** Execution has started and has not reached a terminal kind. */
-    public static final Status RUNNING = new Status(Kind.RUNNING, null, null);
-
-    /** Every required phase succeeded. */
-    public static final Status PASSED = new Status(Kind.PASSED, null, null);
-
-    /** Deliberately not executed. */
-    public static final Status SKIPPED = new Status(Kind.SKIPPED, null, null);
-
-    /** An assumption or precondition did not hold. */
-    public static final Status ABORTED = new Status(Kind.ABORTED, null, null);
-
-    /** Cooperative cancellation or run shutdown; also the descendants of a task whose timeout expired. */
-    public static final Status CANCELED = new Status(Kind.CANCELED, null, null);
-
-    /** An operation, validation-at-runtime, or finalization failed. */
-    public static final Status FAILED = new Status(Kind.FAILED, null, null);
-
-    private final Kind kind;
+    private final Outcome outcome;
     private final String message;
     private final Throwable throwable;
 
-    private Status(final Kind kind, final String message, final Throwable throwable) {
-        this.kind = Objects.requireNonNull(kind, "kind is null");
+    private Status(final Outcome outcome, final String message, final Throwable throwable) {
+        this.outcome = Objects.requireNonNull(outcome, "outcome is null");
         this.message = message;
         this.throwable = throwable;
     }
 
     /**
-     * Creates a {@code FAILED} status.
+     * Creates a {@code PASSED} status.
      *
-     * @param message the reason; must not be {@code null}
      * @return the status; never {@code null}
-     * @throws NullPointerException if {@code message} is {@code null}
      */
-    public static Status failed(final String message) {
-        return new Status(Kind.FAILED, Objects.requireNonNull(message, "message is null"), null);
-    }
-
-    /**
-     * Creates a {@code FAILED} status carrying a throwable.
-     *
-     * @param message the reason; must not be {@code null}
-     * @param throwable the cause; must not be {@code null}
-     * @return the status; never {@code null}
-     * @throws NullPointerException if any argument is {@code null}
-     */
-    public static Status failed(final String message, final Throwable throwable) {
-        return new Status(
-                Kind.FAILED,
-                Objects.requireNonNull(message, "message is null"),
-                Objects.requireNonNull(throwable, "throwable is null"));
+    public static Status passed() {
+        return new Status(Outcome.PASSED, null, null);
     }
 
     /**
@@ -163,7 +71,7 @@ public final class Status {
      * @throws NullPointerException if {@code message} is {@code null}
      */
     public static Status skipped(final String message) {
-        return new Status(Kind.SKIPPED, Objects.requireNonNull(message, "message is null"), null);
+        return new Status(Outcome.SKIPPED, Objects.requireNonNull(message, "message is null"), null);
     }
 
     /**
@@ -176,7 +84,7 @@ public final class Status {
      */
     public static Status skipped(final String message, final Throwable throwable) {
         return new Status(
-                Kind.SKIPPED,
+                Outcome.SKIPPED,
                 Objects.requireNonNull(message, "message is null"),
                 Objects.requireNonNull(throwable, "throwable is null"));
     }
@@ -189,7 +97,7 @@ public final class Status {
      * @throws NullPointerException if {@code message} is {@code null}
      */
     public static Status aborted(final String message) {
-        return new Status(Kind.ABORTED, Objects.requireNonNull(message, "message is null"), null);
+        return new Status(Outcome.ABORTED, Objects.requireNonNull(message, "message is null"), null);
     }
 
     /**
@@ -202,7 +110,7 @@ public final class Status {
      */
     public static Status aborted(final String message, final Throwable throwable) {
         return new Status(
-                Kind.ABORTED,
+                Outcome.ABORTED,
                 Objects.requireNonNull(message, "message is null"),
                 Objects.requireNonNull(throwable, "throwable is null"));
     }
@@ -215,7 +123,7 @@ public final class Status {
      * @throws NullPointerException if {@code message} is {@code null}
      */
     public static Status canceled(final String message) {
-        return new Status(Kind.CANCELED, Objects.requireNonNull(message, "message is null"), null);
+        return new Status(Outcome.CANCELED, Objects.requireNonNull(message, "message is null"), null);
     }
 
     /**
@@ -228,16 +136,42 @@ public final class Status {
      */
     public static Status canceled(final String message, final Throwable throwable) {
         return new Status(
-                Kind.CANCELED,
+                Outcome.CANCELED,
                 Objects.requireNonNull(message, "message is null"),
                 Objects.requireNonNull(throwable, "throwable is null"));
     }
 
     /**
-     * Returns the most severe kind of the supplied statuses.
+     * Creates a {@code FAILED} status.
      *
-     * <p>Empty input yields {@link #PASSED}: a task with no recorded phases has nothing to fail. The message and
-     * throwable of the returned status are taken from the first status that has the winning kind.
+     * @param message the reason; must not be {@code null}
+     * @return the status; never {@code null}
+     * @throws NullPointerException if {@code message} is {@code null}
+     */
+    public static Status failed(final String message) {
+        return new Status(Outcome.FAILED, Objects.requireNonNull(message, "message is null"), null);
+    }
+
+    /**
+     * Creates a {@code FAILED} status carrying a throwable.
+     *
+     * @param message the reason; must not be {@code null}
+     * @param throwable the cause; must not be {@code null}
+     * @return the status; never {@code null}
+     * @throws NullPointerException if any argument is {@code null}
+     */
+    public static Status failed(final String message, final Throwable throwable) {
+        return new Status(
+                Outcome.FAILED,
+                Objects.requireNonNull(message, "message is null"),
+                Objects.requireNonNull(throwable, "throwable is null"));
+    }
+
+    /**
+     * Returns the most severe status of the supplied statuses.
+     *
+     * <p>Empty input yields {@link #passed()}: a task with no recorded phases has nothing to fail. The message and
+     * throwable of the returned status are taken from the first status that has the winning outcome.
      *
      * @param statuses the statuses to aggregate; must not be {@code null} and must not contain {@code null}
      * @return the most severe status; never {@code null}
@@ -245,10 +179,10 @@ public final class Status {
      */
     public static Status mostSevere(final Collection<Status> statuses) {
         Objects.requireNonNull(statuses, "statuses is null");
-        var result = PASSED;
+        var result = Status.passed();
         for (Status status : statuses) {
             Objects.requireNonNull(status, "status is null");
-            if (status.kind.severity > result.kind.severity) {
+            if (status.outcome.severity() > result.outcome.severity()) {
                 result = status;
             }
         }
@@ -256,84 +190,57 @@ public final class Status {
     }
 
     /**
-     * Returns the kind.
+     * Returns the outcome.
      *
-     * @return the kind; never {@code null}
+     * @return the outcome; never {@code null}
      */
-    public Kind kind() {
-        return kind;
-    }
-
-    /**
-     * Returns whether execution has not started.
-     *
-     * @return {@code true} for {@link Kind#PENDING}
-     */
-    public boolean isPending() {
-        return kind == Kind.PENDING;
-    }
-
-    /**
-     * Returns whether execution is in progress.
-     *
-     * @return {@code true} for {@link Kind#RUNNING}
-     */
-    public boolean isRunning() {
-        return kind == Kind.RUNNING;
+    public Outcome outcome() {
+        return outcome;
     }
 
     /**
      * Returns whether the outcome succeeded.
      *
-     * @return {@code true} for {@link Kind#PASSED}
+     * @return {@code true} for {@link Outcome#PASSED}
      */
     public boolean isPassed() {
-        return kind == Kind.PASSED;
-    }
-
-    /**
-     * Returns whether the outcome failed.
-     *
-     * @return {@code true} for {@link Kind#FAILED}
-     */
-    public boolean isFailed() {
-        return kind == Kind.FAILED;
+        return outcome == Outcome.PASSED;
     }
 
     /**
      * Returns whether the outcome was skipped.
      *
-     * @return {@code true} for {@link Kind#SKIPPED}
+     * @return {@code true} for {@link Outcome#SKIPPED}
      */
     public boolean isSkipped() {
-        return kind == Kind.SKIPPED;
+        return outcome == Outcome.SKIPPED;
     }
 
     /**
      * Returns whether the outcome was an assumption abort.
      *
-     * @return {@code true} for {@link Kind#ABORTED}
+     * @return {@code true} for {@link Outcome#ABORTED}
      */
     public boolean isAborted() {
-        return kind == Kind.ABORTED;
+        return outcome == Outcome.ABORTED;
     }
 
     /**
      * Returns whether the outcome was canceled.
      *
-     * @return {@code true} for {@link Kind#CANCELED}
+     * @return {@code true} for {@link Outcome#CANCELED}
      */
     public boolean isCanceled() {
-        return kind == Kind.CANCELED;
+        return outcome == Outcome.CANCELED;
     }
 
     /**
-     * Returns whether the outcome is terminal.
+     * Returns whether the outcome failed.
      *
-     * @return {@code true} when the kind is terminal
+     * @return {@code true} for {@link Outcome#FAILED}
      */
-    public boolean isTerminal() {
-        return kind.isTerminal();
+    public boolean isFailed() {
+        return outcome == Outcome.FAILED;
     }
 
     /**
@@ -354,21 +261,9 @@ public final class Status {
         return Optional.ofNullable(throwable);
     }
 
-    /**
-     * Returns this status with the supplied message when it has none.
-     *
-     * @param fallback the message to apply; must not be {@code null}
-     * @return this status when it already has a message, otherwise a copy carrying {@code fallback}
-     * @throws NullPointerException if {@code fallback} is {@code null}
-     */
-    public Status withDefaultMessage(final String fallback) {
-        Objects.requireNonNull(fallback, "fallback is null");
-        return message == null ? new Status(kind, fallback, throwable) : this;
-    }
-
     @Override
     public String toString() {
-        return message == null ? kind.name() : kind.name() + " (" + message + ")";
+        return message == null ? outcome.name() : outcome.name() + " (" + message + ")";
     }
 
     @Override
@@ -379,11 +274,11 @@ public final class Status {
         if (!(obj instanceof Status other)) {
             return false;
         }
-        return kind == other.kind && Objects.equals(message, other.message);
+        return outcome == other.outcome && Objects.equals(message, other.message);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(kind, message);
+        return Objects.hash(outcome, message);
     }
 }

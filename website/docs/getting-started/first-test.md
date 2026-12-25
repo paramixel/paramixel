@@ -5,8 +5,8 @@ description: Write and run a minimal Paramixel task definition.
 
 # Quick Start: Your First Definition
 
-Create a class with a public static factory method annotated with `@Paramixel.TaskFactory`. The method returns a `Task`, a
-builder, or `null`. Returning `null` is an explicit skip with a recorded reason.
+Create a class with a public static factory method annotated with `@Paramixel.TaskFactory`. The method returns a `Task`,
+any builder, or `null`. Returning `null` is an explicit skip with a recorded warning.
 
 ```java
 package com.example;
@@ -16,30 +16,24 @@ import static org.paramixel.api.exception.FailException.fail;
 import org.paramixel.api.Context;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Sequential;
-import org.paramixel.api.SequentialBuilder;
+import org.paramixel.api.Task;
 
 public final class LoginSmokeTest {
 
-    private static final String ID_OPEN = "openLoginPage";
-    private static final String ID_SUBMIT = "submitCredentials";
-    private static final String ID_ASSERT = "assertSignedIn";
-
     @Paramixel.TaskFactory
-    public static SequentialBuilder factory() {
-        return Sequential.builder(LoginSmokeTest.class, "login smoke")
-                .step(ID_OPEN)
-                .step(ID_SUBMIT)
-                .step(ID_ASSERT);
+    public static Task factory() {
+        return Sequential.builder("login smoke")
+                .step("openLoginPage", LoginSmokeTest::openLoginPage)
+                .step("submitCredentials", LoginSmokeTest::submitCredentials)
+                .step("assertSignedIn", LoginSmokeTest::assertSignedIn)
+                .build();
     }
 
-    @Paramixel.Id(ID_OPEN)
-    public static void openLoginPage(final Context context) {}
+    private static void openLoginPage(final Context context) {}
 
-    @Paramixel.Id(ID_SUBMIT)
-    public static void submitCredentials(final Context context) {}
+    private static void submitCredentials(final Context context) {}
 
-    @Paramixel.Id(ID_ASSERT)
-    public static void assertSignedIn(final Context context) {
+    private static void assertSignedIn(final Context context) {
         if (!isSignedIn()) {
             throw fail("user is not signed in");
         }
@@ -71,42 +65,39 @@ try (Runner runner = Runner.builder().build()) {
 }
 ```
 
-`Runner.run(Task)` performs no discovery and runs no `@BeforeAll`/`@AfterAll` hooks: the supplied definition is the whole
-run. `Runner.run(TaskBuilder<?>)` builds what you authored and runs it, which is why a `main` method can pass a factory's
-result directly.
+`Runner.run(TaskSource)` performs no discovery and runs no `@BeforeRun`/`@AfterRun` hooks: the supplied definition —
+a built `Task` or a builder — is the whole run.
 
 ## Add a fixture
 
 ```java
-private static final String FIXTURE = "browser";
+private static final Key<Browser> BROWSER = Key.of("browser", Browser.class);
 
 @Paramixel.TaskFactory
-public static SequentialBuilder factory() {
-    return Sequential.builder(LoginSmokeTest.class, "browser")
-            .before("launch")
-            .step("openLoginPage")
-            .step("submitCredentials")
-            .after("close");
+public static Task factory() {
+    return Sequential.builder("browser")
+            .before("launch", LoginSmokeTest::launch)
+            .step("openLoginPage", LoginSmokeTest::openLoginPage)
+            .step("submitCredentials", LoginSmokeTest::submitCredentials)
+            .after("close", LoginSmokeTest::close)
+            .build();
 }
 
-@Paramixel.Id("launch")
-public static void launch(final Context context) {
-    context.put(FIXTURE, Browser.launch());
+private static void launch(final Context context) {
+    context.put(BROWSER, Browser.launch());
 }
 
-@Paramixel.Id("openLoginPage")
-public static void openLoginPage(final Context context) {
-    context.require(FIXTURE, Browser.class).openLoginPage();
+private static void openLoginPage(final Context context) {
+    context.require(BROWSER).openLoginPage();
 }
 
-@Paramixel.Id("close")
-public static void close(final Context context) {
-    context.find(FIXTURE, Browser.class).ifPresent(Browser::close);
+private static void close(final Context context) {
+    context.find(BROWSER).ifPresent(Browser::close);
 }
 ```
 
-The fixture is a plain object stored in the context scope. `find` in the `after` hook means a failed launch cannot mask
-the original failure, and the framework never closes anything itself.
+The fixture is a plain object stored in the context scope under a typed key. `find` in the `after` task means a failed
+launch cannot mask the original failure, and the framework never closes anything itself.
 
 ## Next
 

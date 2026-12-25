@@ -21,16 +21,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Predicate;
 import org.paramixel.api.support.RepeatPolicy;
 import org.paramixel.api.support.RetryPolicy;
 
 /**
- * The immutable implementation shared by {@link Sequential}, {@link Parallel}, and {@link Repeat}.
+ * The immutable implementation shared by {@link Sequential} and {@link Parallel}.
  *
- * <p>It deliberately does not implement {@link Task}: {@code Task} is sealed to the three node types, so a shared base
+ * <p>It deliberately does not implement {@link Task}: {@code Task} is sealed to the two node types, so a shared base
  * cannot be a permitted subtype. A subclass implements {@code Task} and inherits these {@code public} methods as the
- * interface implementation, which keeps the accessor logic in one place without adding a fourth node type.
+ * interface implementation, which keeps the accessor logic in one place without adding a third node type.
  */
 abstract class AbstractTask {
 
@@ -50,33 +49,6 @@ abstract class AbstractTask {
     }
 
     /**
-     * Returns how this task's direct children are executed.
-     *
-     * @return the execution mode; never {@code null}
-     */
-    public ExecutionMode mode() {
-        return state.mode();
-    }
-
-    /**
-     * Returns the concurrency budget of this task's direct children.
-     *
-     * @return the pool for a {@link Parallel} task, or an empty optional
-     */
-    public Optional<Pool> pool() {
-        return Optional.ofNullable(state.pool());
-    }
-
-    /**
-     * Returns whether a non-passing direct child stops later direct children of a sequential task.
-     *
-     * @return {@code true} when the task's direct children are dependent
-     */
-    public boolean dependent() {
-        return state.dependent();
-    }
-
-    /**
      * Returns the direct children in resolved order.
      *
      * @return the immutable ordered children; never {@code null}
@@ -86,12 +58,30 @@ abstract class AbstractTask {
     }
 
     /**
-     * Returns the anchor class this definition resolved its hook identifiers against.
+     * Returns the hook of a leaf task.
      *
-     * @return the anchor, or an empty optional for a definition that names none
+     * @return the hook, or an empty optional for a non-leaf task
      */
-    public Optional<Class<?>> anchor() {
-        return Optional.ofNullable(state.anchor());
+    public Optional<Hook> hook() {
+        return Optional.ofNullable(state.hook());
+    }
+
+    /**
+     * Returns the {@code before} task of this node.
+     *
+     * @return the slot, or an empty optional when the node declares no {@code before}
+     */
+    public Optional<Task> before() {
+        return Optional.ofNullable(state.before());
+    }
+
+    /**
+     * Returns the {@code after} task of this node.
+     *
+     * @return the slot, or an empty optional when the node declares no {@code after}
+     */
+    public Optional<Task> after() {
+        return Optional.ofNullable(state.after());
     }
 
     /**
@@ -99,7 +89,7 @@ abstract class AbstractTask {
      *
      * @return the immutable bindings, in declaration order; never {@code null}
      */
-    public Map<String, Object> bindings() {
+    public Map<Key<?>, Object> bindings() {
         return state.bindings();
     }
 
@@ -113,33 +103,6 @@ abstract class AbstractTask {
     }
 
     /**
-     * Returns the {@code before} slot of this node.
-     *
-     * @return the slot, or an empty optional when the node declares no {@code before}
-     */
-    public Optional<PhaseHook> before() {
-        return Optional.ofNullable(state.before());
-    }
-
-    /**
-     * Returns the {@code after} slot of this node.
-     *
-     * @return the slot, or an empty optional when the node declares no {@code after}
-     */
-    public Optional<PhaseHook> after() {
-        return Optional.ofNullable(state.after());
-    }
-
-    /**
-     * Returns the body operation, if this task has one.
-     *
-     * @return the body, or an empty optional for a pure group
-     */
-    public Optional<TaskCallback> body() {
-        return Optional.ofNullable(state.body());
-    }
-
-    /**
      * Returns the declared tags.
      *
      * @return the immutable tags; never {@code null}
@@ -149,12 +112,12 @@ abstract class AbstractTask {
     }
 
     /**
-     * Returns the shuffle seed applied to this task's direct children.
+     * Returns whether this task's direct children are shuffled.
      *
-     * @return the seed, or an empty optional when the children are not shuffled
+     * @return {@code true} when the direct children are shuffled
      */
-    public Optional<Long> shuffleSeed() {
-        return Optional.ofNullable(state.shuffleSeed());
+    public boolean shuffle() {
+        return state.shuffle();
     }
 
     /**
@@ -162,8 +125,8 @@ abstract class AbstractTask {
      *
      * @return the condition, or an empty optional
      */
-    public Optional<Predicate<Context>> condition() {
-        return Optional.ofNullable(state.condition());
+    public Optional<Condition> onlyIf() {
+        return Optional.ofNullable(state.onlyIf());
     }
 
     /**
@@ -198,28 +161,64 @@ abstract class AbstractTask {
      *
      * @return the lock name, or an empty optional
      */
-    public Optional<String> exclusiveLock() {
-        return Optional.ofNullable(state.exclusiveLock());
+    public Optional<String> isolated() {
+        return Optional.ofNullable(state.isolated());
     }
 
-    /**
-     * Returns whether this task is a pure no-op that runs no user code.
-     *
-     * @return {@code true} when the task declares no body, children, before or after slot, condition, or repeat policy
-     */
-    public boolean isEmpty() {
-        return state.body() == null
-                && state.children().isEmpty()
-                && state.before() == null
-                && state.after() == null
-                && state.condition() == null
-                && state.repeat() == null;
+    final TaskState state() {
+        return state;
     }
 
     @Override
     public String toString() {
-        final var pool = state.pool();
-        return "Task[" + state.name() + ", " + state.mode() + (pool == null ? "" : ", pool=" + pool.name())
-                + ", children=" + state.children().size() + "]";
+        return state.kind().name().charAt(0)
+                + state.kind().name().substring(1).toLowerCase(java.util.Locale.ROOT)
+                + "Task[" + state.name() + ", children=" + state.children().size() + "]";
+    }
+
+    @Override
+    public boolean equals(final Object obj) {
+        if (this == obj) {
+            return true;
+        }
+        if (obj == null || getClass() != obj.getClass()) {
+            return false;
+        }
+        final var other = ((AbstractTask) obj).state;
+        return state.kind() == other.kind()
+                && state.name().equals(other.name())
+                && state.independent() == other.independent()
+                && Objects.equals(state.pool(), other.pool())
+                && Objects.equals(state.parallelism(), other.parallelism())
+                && state.children().equals(other.children())
+                && state.hook() == other.hook()
+                && Objects.equals(state.before(), other.before())
+                && Objects.equals(state.after(), other.after())
+                && state.bindings().equals(other.bindings())
+                && state.parameters().equals(other.parameters())
+                && state.tags().equals(other.tags())
+                && state.shuffle() == other.shuffle()
+                && state.onlyIf() == other.onlyIf()
+                && Objects.equals(state.timeout(), other.timeout())
+                && Objects.equals(state.retry(), other.retry())
+                && Objects.equals(state.repeat(), other.repeat())
+                && Objects.equals(state.isolated(), other.isolated());
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(
+                state.kind(),
+                state.name(),
+                state.independent(),
+                state.pool(),
+                state.parallelism(),
+                state.children(),
+                state.tags(),
+                state.shuffle(),
+                Objects.hashCode(state.timeout()),
+                Objects.hashCode(state.retry()),
+                Objects.hashCode(state.repeat()),
+                Objects.hashCode(state.isolated()));
     }
 }

@@ -17,44 +17,34 @@
 package nonapi.org.paramixel.benchmark;
 
 import org.paramixel.api.Context;
-import org.paramixel.api.Paramixel;
 
 /**
- * Anchor class and hook bodies for the synthetic trees the benchmarks build.
+ * Hook bodies for the synthetic trees the benchmarks build.
  *
- * <p>A benchmark only needs occurrences with bodies that do nothing (or sleep); naming this class as the anchor makes
- * every synthetic tree resolve the same two hooks, so the benchmark measures the engine rather than the authoring
- * surface.
+ * <p>A benchmark only needs occurrences whose hooks do nothing (or sleep); every synthetic tree references the same two
+ * hooks, so the benchmark measures the engine rather than the authoring surface.
  */
 public final class BenchmarkTree {
-
-    /** Identifier of a body that does nothing. */
-    public static final String ID_NOOP = "noop";
-
-    /** Identifier of a body that sleeps for one millisecond. */
-    public static final String ID_SLEEP = "sleep";
 
     private BenchmarkTree() {
         // Intentionally empty
     }
 
     /**
-     * A body that does nothing.
+     * A hook that does nothing.
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_NOOP)
     public static void noop(final Context context) {
         // Intentionally empty
     }
 
     /**
-     * A body that sleeps for one millisecond.
+     * A hook that sleeps for one millisecond.
      *
      * @param context the execution context
-     * @throws InterruptedException if the callback is interrupted
+     * @throws InterruptedException if the hook is interrupted
      */
-    @Paramixel.Id(ID_SLEEP)
     public static void sleep(final Context context) throws InterruptedException {
         Thread.sleep(1L);
     }

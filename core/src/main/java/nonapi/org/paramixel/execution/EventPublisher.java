@@ -16,10 +16,11 @@
 
 package nonapi.org.paramixel.execution;
 
+import org.paramixel.api.Diagnostic;
 import org.paramixel.api.TaskEvent;
 
 /**
- * Receives execution events and warnings from the engine.
+ * Receives execution events and diagnostics from the engine.
  *
  * <p>Implementations must be non-blocking with respect to scheduler state: the engine calls these methods on its own
  * thread while it owns the scheduling decision, so an implementation that dispatches to a separate thread (with a
@@ -38,11 +39,11 @@ public interface EventPublisher {
     void publish(TaskEvent event);
 
     /**
-     * Publishes a warning that does not fail the run.
+     * Publishes a diagnostic that does not fail the run.
      *
-     * @param message the warning; never {@code null}
+     * @param diagnostic the diagnostic; never {@code null}
      */
-    void warning(String message);
+    void diagnostic(Diagnostic diagnostic);
 
     /**
      * Prepares for execution, when publishing must not block the scheduler.

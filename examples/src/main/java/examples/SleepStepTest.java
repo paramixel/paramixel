@@ -32,10 +32,6 @@ import org.paramixel.api.Task;
  */
 public class SleepStepTest {
 
-    private static final String ID_FIXED_PAUSE = "fixed pause";
-    private static final String ID_RANDOM_PAUSE = "random pause";
-    private static final String ID_NO_PAUSE = "no pause";
-
     /**
      * Runs the factory and exits the JVM.
      *
@@ -52,10 +48,10 @@ public class SleepStepTest {
      */
     @Paramixel.TaskFactory
     public static Task factory() {
-        return Sequential.builder(SleepStepTest.class, "sleep-steps")
-                .step(ID_FIXED_PAUSE)
-                .step(ID_RANDOM_PAUSE)
-                .step(ID_NO_PAUSE)
+        return Sequential.builder("sleep-steps")
+                .step("fixed pause", SleepStepTest::fixedPause)
+                .step("random pause", SleepStepTest::randomPause)
+                .step("no pause", SleepStepTest::noPause)
                 .build();
     }
 
@@ -65,8 +61,7 @@ public class SleepStepTest {
      * @param context the execution context
      * @throws InterruptedException if the callback is interrupted
      */
-    @Paramixel.Id(ID_FIXED_PAUSE)
-    public static void fixedPause(final Context context) throws InterruptedException {
+    private static void fixedPause(final Context context) throws InterruptedException {
         Thread.sleep(50L);
     }
 
@@ -76,8 +71,7 @@ public class SleepStepTest {
      * @param context the execution context
      * @throws InterruptedException if the callback is interrupted
      */
-    @Paramixel.Id(ID_RANDOM_PAUSE)
-    public static void randomPause(final Context context) throws InterruptedException {
+    private static void randomPause(final Context context) throws InterruptedException {
         Thread.sleep(ThreadLocalRandom.current().nextLong(10L, 50L));
     }
 
@@ -87,8 +81,7 @@ public class SleepStepTest {
      * @param context the execution context
      * @throws InterruptedException if the callback is interrupted
      */
-    @Paramixel.Id(ID_NO_PAUSE)
-    public static void noPause(final Context context) throws InterruptedException {
+    private static void noPause(final Context context) throws InterruptedException {
         Thread.sleep(0L);
     }
 }

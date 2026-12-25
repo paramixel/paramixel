@@ -30,12 +30,14 @@ class ParamixelMojoSelectorTest {
 
     @Test
     @DisplayName("buildSelector resolves selection from the effective configuration")
-    void buildSelectorResolvesFromConfiguration() {
+    void buildSelectorResolvesFromConfiguration() throws Exception {
         var mojo = new ParamixelMojo();
+        var configuration = buildConfiguration(mojo);
 
-        var selector = mojo.buildSelector();
+        var selector = mojo.buildSelector(configuration);
 
-        assertThat(ConcreteSelector.require(selector).usesConfiguration()).isTrue();
+        assertThat(ConcreteSelector.require(selector).acceptsClass("any.pkg", "any.pkg.AnyClass"))
+                .isTrue();
     }
 
     @Test
@@ -44,7 +46,7 @@ class ParamixelMojoSelectorTest {
         var mojo = new ParamixelMojo();
 
         var configuration = buildConfiguration(mojo);
-        var selector = ConcreteSelector.require(mojo.buildSelector()).resolve(configuration);
+        var selector = ConcreteSelector.require(mojo.buildSelector(configuration));
 
         assertThat(configuration.getString(Configuration.MATCH_PACKAGE_REGEX)).isEmpty();
         assertThat(configuration.getString(Configuration.MATCH_CLASS_REGEX)).isEmpty();
@@ -59,7 +61,7 @@ class ParamixelMojoSelectorTest {
         setField(mojo, "matchPackage", ".*fixtures.*");
 
         var configuration = buildConfiguration(mojo);
-        var selector = ConcreteSelector.require(mojo.buildSelector()).resolve(configuration);
+        var selector = ConcreteSelector.require(mojo.buildSelector(configuration));
 
         assertThat(configuration.getString(Configuration.MATCH_PACKAGE_REGEX)).contains(".*fixtures.*");
         assertThat(selector.acceptsClass("a.fixtures", "a.fixtures.Fixture")).isTrue();
@@ -73,7 +75,7 @@ class ParamixelMojoSelectorTest {
         setField(mojo, "matchTag", "smoke");
 
         var configuration = buildConfiguration(mojo);
-        var selector = ConcreteSelector.require(mojo.buildSelector()).resolve(configuration);
+        var selector = ConcreteSelector.require(mojo.buildSelector(configuration));
 
         assertThat(configuration.getString(Configuration.MATCH_TAG_REGEX)).contains("smoke");
         assertThat(selector.test("p", "p.C", List.of("smoke"))).isTrue();
@@ -87,7 +89,7 @@ class ParamixelMojoSelectorTest {
         setField(mojo, "matchClass", ".*Fixture.*");
 
         var configuration = buildConfiguration(mojo);
-        var selector = ConcreteSelector.require(mojo.buildSelector()).resolve(configuration);
+        var selector = ConcreteSelector.require(mojo.buildSelector(configuration));
 
         assertThat(configuration.getString(Configuration.MATCH_CLASS_REGEX)).contains(".*Fixture.*");
         assertThat(selector.acceptsClass("p", "p.MyFixture")).isTrue();
@@ -102,7 +104,7 @@ class ParamixelMojoSelectorTest {
         setField(mojo, "matchTag", "smoke");
 
         var configuration = buildConfiguration(mojo);
-        var selector = ConcreteSelector.require(mojo.buildSelector()).resolve(configuration);
+        var selector = ConcreteSelector.require(mojo.buildSelector(configuration));
 
         assertThat(selector.test("p", "p.MyMojo", List.of("smoke"))).isTrue();
         assertThat(selector.test("p", "p.MyMojo", List.of("slow"))).isFalse();

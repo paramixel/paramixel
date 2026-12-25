@@ -34,10 +34,6 @@ import org.paramixel.api.Task;
  */
 public class AssertionStepTest {
 
-    private static final String ID_ONE_EQUALS_ONE = "one-equals-one";
-    private static final String ID_TWO_IS_EVEN = "two-is-even";
-    private static final String ID_ASSERTJ_STYLE = "assertj-style";
-
     /**
      * Runs the factory and exits the JVM.
      *
@@ -54,10 +50,10 @@ public class AssertionStepTest {
      */
     @Paramixel.TaskFactory
     public static Task factory() {
-        return Sequential.builder(AssertionStepTest.class, "assertion-steps")
-                .step(ID_ONE_EQUALS_ONE)
-                .step(ID_TWO_IS_EVEN)
-                .step(ID_ASSERTJ_STYLE)
+        return Sequential.builder("assertion-steps")
+                .step("one-equals-one", AssertionStepTest::oneEqualsOne)
+                .step("two-is-even", AssertionStepTest::twoIsEven)
+                .step("assertj-style", AssertionStepTest::assertjStyle)
                 .build();
     }
 
@@ -66,8 +62,7 @@ public class AssertionStepTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_ONE_EQUALS_ONE)
-    public static void oneEqualsOne(final Context context) {
+    private static void oneEqualsOne(final Context context) {
         if (1 != 1) {
             throw fail("one is not equal to one");
         }
@@ -78,8 +73,7 @@ public class AssertionStepTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_TWO_IS_EVEN)
-    public static void twoIsEven(final Context context) {
+    private static void twoIsEven(final Context context) {
         final var value = 2;
         if (value % 2 != 0) {
             throw fail("expected an even value but was " + value);
@@ -91,8 +85,7 @@ public class AssertionStepTest {
      *
      * @param context the execution context
      */
-    @Paramixel.Id(ID_ASSERTJ_STYLE)
-    public static void assertjStyle(final Context context) {
+    private static void assertjStyle(final Context context) {
         assertThat("paramixel").startsWith("param");
     }
 }

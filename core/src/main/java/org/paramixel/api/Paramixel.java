@@ -29,8 +29,8 @@ import org.paramixel.api.selector.Selector;
  * instantiable.
  *
  * <p>This class groups the annotations used by the framework for factory discovery, tagging, ordering, and disabling.
- * The discovered definition model is the immutable {@link Task}; every discovered method returns a {@link Task} or a
- * {@link TaskBuilder}.
+ * The discovered definition model is the immutable {@link Task}; every discovered method returns a {@link TaskSource}:
+ * a {@link Task} or any builder.
  */
 public final class Paramixel {
 
@@ -42,25 +42,27 @@ public final class Paramixel {
      * Marks a method as a task factory discovered by classpath scanning.
      *
      * <p>Task factory methods must be {@code public static} and take no parameters or exactly one
-     * {@link Configuration} parameter, returning a {@link Task} or a {@link TaskBuilder}. A returned builder is built by
-     * the framework.
+     * {@link Configuration} parameter, returning a type assignable to {@link TaskSource}: a {@link Task} or any
+     * builder. A returned builder is built by the framework.
      *
      * <p>Declaring the {@link Configuration} parameter hands the factory the run's effective configuration, so a factory
-     * can decide the <em>shape</em> of its definition — which environments to author, which branches to include — rather
-     * than only what its tasks do at execution time. The injected configuration is the same object
-     * {@link Context#configuration()} exposes and has already been validated. The parameter is optional: a no-parameter
-     * factory is unchanged, and the return type is independent of whether the parameter is declared.
+     * can decide the <em>shape</em> of its definition — which environments to author, which branches to include —
+     * rather than only what its tasks do at execution time. The injected configuration is the same object
+     * {@link Context#configuration()} exposes and has already been validated. The parameter is optional: a
+     * no-parameter factory is unchanged, and the return type is independent of whether the parameter is declared.
      *
      * <p>Returning {@code null} is an explicit skip with a recorded reason: the factory contributes no definition and
      * discovery continues. That makes a configuration-driven factory able to opt out of contributing a definition at
      * all.
      *
      * <p>A class declares at most one factory, counting factories inherited from superclasses; a subclass overrides an
-     * inherited factory by redeclaring a method with the same name and parameter shape. A returned definition that has
-     * an anchor class must be anchored to the factory's declaring class.
+     * inherited factory by redeclaring a method with the same name and parameter shape.
      *
      * <p>Discovery validates every matched factory before any test work runs, so an invalid shape fails the run with
-     * {@link org.paramixel.api.exception.ResolverException} rather than executing a partial suite.
+     * {@link org.paramixel.api.exception.CompilationException} rather than executing a partial suite.
+     *
+     * <p>Any {@link Tag} values on the factory method are added to the effective tags of the factory's root task after
+     * the root's own {@code .tags(...)} values, skipping duplicates.
      *
      * @see Configuration
      * @see Runner
@@ -73,80 +75,36 @@ public final class Paramixel {
     public @interface TaskFactory {}
 
     /**
-     * Binds a stable identifier to a hook method.
+     * Marks a method that executes once before any discovered test tasks within a runner invocation.
      *
-     * <p>The annotated method must be {@code public static}. Its signature depends on the builder method:
-     * <ul>
-     *   <li>{@code before}, {@code step}, {@code body}, and {@code after}: {@code void m(Context)}, with checked
-     *       exceptions allowed.</li>
-     *   <li>{@code onlyIf}: {@code boolean m(Context)} or {@code Boolean m(Context)}.</li>
-     *   <li>{@code until} on {@link RepeatBuilder}: {@code boolean m(Context, Status)} or
-     *       {@code Boolean m(Context, Status)}.</li>
-     * </ul>
-     * Predicate methods may only declare unchecked exceptions. A boxed {@code null} predicate result is treated as
-     * {@code false}.
+     * <p>The method must be {@code public static}, take zero parameters or exactly one {@link Configuration}
+     * parameter, and return a type assignable to {@link TaskSource}. Multiple {@code @BeforeRun} methods are ordered by
+     * {@link Priority @Priority} on the declaring class, then by package, class, and method name.
      *
-     * <p>For an anchor in a named module, make a public anchor accessible by exporting its package to
-     * {@code org.paramixel.api}, or open the package to that module. A non-public anchor requires an open package.
-     * Inaccessible methods are reported when the definition is built.
+     * <p>A failing or skipped {@code @BeforeRun} method causes the discovered factory group to be skipped. Any
+     * {@code @AfterRun} method still executes.
      *
-     * <p>The identifier resolves only against methods declared by the definition's <strong>anchor class</strong> —
-     * the class named once at the definition root, as in
-     * {@code Sequential.builder(MyTest.class, "MyTest")}. Inheritance is not consulted, and an identifier that is
-     * declared in a class that is not the anchor of a definition is never resolved.
-     *
-     * <p>Identifiers must be nonblank, at most 64 UTF-16 code units, and unique within the anchor class.
-     * The identifier is also the label reported for the hook ({@code before[setUp]}, {@code body[work]}).
-     * {@link Selector} filters discovered factories by class, package, or factory tags.
-     *
-     * @see Sequential#builder(Class, String)
+     * @see AfterRun
      */
     @Documented
     @Retention(RetentionPolicy.RUNTIME)
     @Target(ElementType.METHOD)
-    public @interface Id {
-
-        /**
-         * Returns the stable identifier of the hook.
-         *
-         * @return the identifier; must be nonblank and at most 64 UTF-16 code units
-         */
-        String value();
-    }
+    public @interface BeforeRun {}
 
     /**
-     * Marks a method that executes once before any discovered test tasks
-     * within a runner invocation.
+     * Marks a method that executes once after all discovered test tasks within a runner invocation.
      *
-     * <p>The method must be {@code public static}, take zero parameters, and return a {@link Task} or
-     * {@link TaskBuilder}. Multiple {@code @BeforeAll} methods are ordered by {@link Priority @Priority} on the
-     * declaring class, then by package, class, and method name.
+     * <p>The method must be {@code public static}, take zero parameters or exactly one {@link Configuration}
+     * parameter, and return a type assignable to {@link TaskSource}. Multiple {@code @AfterRun} methods are ordered in
+     * reverse of {@code @BeforeRun} ordering. Every {@code @AfterRun} method executes regardless of whether preceding
+     * hooks or discovered factories failed, subject to cooperative quiescence.
      *
-     * <p>A failing or skipped {@code @BeforeAll} method causes the discovered factory group to be skipped. Any
-     * {@code @AfterAll} method still executes.
-     *
-     * @see AfterAll
+     * @see BeforeRun
      */
     @Documented
     @Retention(RetentionPolicy.RUNTIME)
     @Target(ElementType.METHOD)
-    public @interface BeforeAll {}
-
-    /**
-     * Marks a method that executes once after all discovered test tasks
-     * within a runner invocation.
-     *
-     * <p>The method must be {@code public static}, take zero parameters, and return a {@link Task} or
-     * {@link TaskBuilder}. Multiple {@code @AfterAll} methods are ordered in reverse of {@code @BeforeAll} ordering.
-     * Every {@code @AfterAll} method executes regardless of whether preceding hooks or discovered factories failed,
-     * subject to cooperative quiescence.
-     *
-     * @see BeforeAll
-     */
-    @Documented
-    @Retention(RetentionPolicy.RUNTIME)
-    @Target(ElementType.METHOD)
-    public @interface AfterAll {}
+    public @interface AfterRun {}
 
     /**
      * Declares discovery ordering priority for a discovered factory class.
@@ -169,7 +127,7 @@ public final class Paramixel {
     }
 
     /**
-     * Marks a factory method or a {@link BeforeAll}/{@link AfterAll} run hook as disabled, excluding it from discovery
+     * Marks a factory method or a {@link BeforeRun}/{@link AfterRun} run hook as disabled, excluding it from discovery
      * entirely.
      */
     @Documented

@@ -25,7 +25,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -33,6 +32,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import nonapi.org.paramixel.compiler.DiagnosticImpl;
+import nonapi.org.paramixel.execution.ResultImpl;
 import nonapi.org.paramixel.reporting.ReportingDispatcher;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -49,9 +50,11 @@ class ListenerTest {
     @DisplayName("each occurrence produces exactly one terminal event, delivered in order")
     void terminalEventsAreExactlyOnce() {
         final var listener = new RecordingListener();
-        final var definition = Parallel.builder("root", Pool.named("p"))
-                .each(List.of("a", "b", "c"), name -> Sequential.builder(name).step("work", () -> {}))
-                .build();
+        final var root = Parallel.builder("root").pool(Pool.named("p"));
+        for (var name : List.of("a", "b", "c")) {
+            root.step(Sequential.builder(name).step("work", context -> {}));
+        }
+        final var definition = root.build();
 
         final var result = Runner.builder()
                 .listener(listener)
@@ -59,7 +62,7 @@ class ListenerTest {
                 .build()
                 .run(definition);
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         final Map<String, Integer> terminals = new HashMap<>();
         for (TaskEvent event : listener.events) {
             if (event.phase() == TaskPhase.TERMINAL) {
@@ -78,7 +81,7 @@ class ListenerTest {
     void phaseOrderIsLegal() {
         final var listener = new RecordingListener();
         final var definition = Sequential.builder("root")
-                .step("body", () -> {}, children -> children.step("nested", () -> {}))
+                .step(Sequential.builder("body").step("nested", context -> {}))
                 .build();
 
         Runner.builder().listener(listener).build().run(definition);
@@ -114,11 +117,11 @@ class ListenerTest {
         final var result = Runner.builder()
                 .listener(listener)
                 .build()
-                .run(Sequential.builder("root").step("work", () -> {}).build());
+                .run(Sequential.builder("root").step("work", context -> {}).build());
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(result.diagnostics())
-                .anySatisfy(diagnostic -> assertThat(diagnostic).contains("listener"));
+                .anySatisfy(diagnostic -> assertThat(diagnostic.toString()).contains("listener"));
     }
 
     @Test
@@ -127,7 +130,7 @@ class ListenerTest {
         final var warnings = new AtomicInteger();
         final var listener = new Listener() {
             @Override
-            public void onWarning(final String message) {
+            public void onDiagnostic(final Diagnostic diagnostic) {
                 warnings.incrementAndGet();
             }
         };
@@ -139,7 +142,7 @@ class ListenerTest {
 
         assertThat(warnings).hasValue(1);
         assertThat(result.diagnostics())
-                .anySatisfy(diagnostic -> assertThat(diagnostic).contains("EMPTY_TASK"));
+                .anySatisfy(diagnostic -> assertThat(diagnostic.toString()).contains("EMPTY_TASK"));
     }
 
     @Test
@@ -162,17 +165,17 @@ class ListenerTest {
         final var result = Runner.builder()
                 .listener(listener)
                 .build()
-                .run(Sequential.builder("root").step("work", () -> {}).build());
+                .run(Sequential.builder("root").step("work", context -> {}).build());
 
         assertThat(started).hasValue(1);
         assertThat(completed).hasValue(1);
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
     }
 
     @Test
     @DisplayName("onRunCompleted receives the run's infrastructure diagnostics")
     void runCompletedReceivesInfrastructureDiagnostics() {
-        final var seen = new AtomicReference<List<String>>();
+        final var seen = new AtomicReference<List<Diagnostic>>();
         final var listener = new Listener() {
             @Override
             public void onRunCompleted(final Result result) {
@@ -181,7 +184,7 @@ class ListenerTest {
         };
         final Task definition = Sequential.builder("root")
                 .timeout(Duration.ofMillis(80))
-                .step("stuck", () -> ignoreInterruptionFor(Duration.ofMillis(400)))
+                .step("stuck", context -> ignoreInterruptionFor(Duration.ofMillis(400)))
                 .build();
 
         final var result = Runner.builder()
@@ -192,7 +195,8 @@ class ListenerTest {
                 .run(definition);
 
         assertThat(result.isQuiescent()).isFalse();
-        assertThat(seen.get()).anySatisfy(diagnostic -> assertThat(diagnostic).contains("NON_QUIESCENT"));
+        assertThat(seen.get())
+                .anySatisfy(diagnostic -> assertThat(diagnostic.toString()).contains("NON_QUIESCENT"));
         assertThat(result.diagnostics()).containsAll(seen.get());
     }
 
@@ -209,7 +213,7 @@ class ListenerTest {
             @Override
             public void onTaskEvent(final TaskEvent event) {
                 eventsDelivered.incrementAndGet();
-                if (event.phase() == TaskPhase.BODY
+                if (event.phase() == TaskPhase.CHILDREN
                         && "a".equals(event.name())
                         && dispatcher.compareAndSet(null, Thread.currentThread())) {
                     blocked.countDown();
@@ -227,9 +231,9 @@ class ListenerTest {
             }
         };
         final Task definition = Sequential.builder("root")
-                .step("a", () -> {})
-                .step("b", () -> {})
-                .step("c", () -> {})
+                .step("a", context -> {})
+                .step("b", context -> {})
+                .step("c", context -> {})
                 .build();
 
         final var startedNanos = System.nanoTime();
@@ -250,10 +254,10 @@ class ListenerTest {
         dispatcher.get().join(5_000L);
         assertThat(dispatcher.get().isAlive()).isFalse();
         assertThat(elapsed).isLessThan(Duration.ofSeconds(10));
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(result.diagnostics())
-                .anySatisfy(
-                        diagnostic -> assertThat(diagnostic).contains(ReportingDispatcher.DRAIN_TIMEOUT_DIAGNOSTIC));
+                .anySatisfy(diagnostic ->
+                        assertThat(diagnostic.toString()).contains(ReportingDispatcher.DRAIN_TIMEOUT_DIAGNOSTIC));
         assertThat(result.exitCode()).isEqualTo(1);
         assertThat(result.isQuiescent()).isTrue();
         assertThat(result.failures())
@@ -286,8 +290,8 @@ class ListenerTest {
         };
         final var definition = Sequential.builder("root")
                 .onlyIf(context -> true)
-                .before(bodyStarted::countDown)
-                .step("work", () -> {})
+                .before("before", context -> bodyStarted.countDown())
+                .step("work", context -> {})
                 .build();
         try (var runner = smallQueueRunner(listener, 5_000)) {
             final var run = startRun(runner, definition);
@@ -298,7 +302,8 @@ class ListenerTest {
                 final var result = run.get(5, TimeUnit.SECONDS);
                 assertThat(bodyStarted.getCount()).isZero();
                 assertThat(result.exitCode()).isZero();
-                assertThat(events).extracting(TaskEvent::sequence).containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L);
+                assertThat(events).extracting(TaskEvent::sequence).isSorted().doesNotHaveDuplicates();
+                assertThat(events).hasSize(11);
                 assertThat(events.stream()
                                 .filter(event -> event.phase() == TaskPhase.TERMINAL)
                                 .count())
@@ -328,20 +333,22 @@ class ListenerTest {
             }
         };
         final var calls = new AtomicInteger();
-        final var definition =
-                Sequential.builder("root").step("work", calls::incrementAndGet).build();
+        final var definition = Sequential.builder("root")
+                .step("work", context -> calls.incrementAndGet())
+                .build();
         try (var runner = smallQueueRunner(listener, 300)) {
             final var run = startRun(runner, definition);
             try {
                 assertThat(listening.await(5, TimeUnit.SECONDS)).isTrue();
                 final var result = run.get(3, TimeUnit.SECONDS);
-                assertThat(result.status().kind()).isEqualTo(Status.Kind.CANCELED);
+                assertThat(result.status().outcome()).isEqualTo(Outcome.CANCELED);
                 assertThat(result.isQuiescent()).isTrue();
                 assertThat(result.exitCode()).isNotZero();
                 assertThat(result.failures())
                         .extracting(Failure::phase)
                         .contains(ReportingDispatcher.DRAIN_TIMEOUT_DIAGNOSTIC);
-                assertThat(result.diagnostics()).anyMatch(message -> message.contains("incomplete"));
+                assertThat(result.diagnostics())
+                        .anyMatch(diagnostic -> diagnostic.toString().contains("incomplete"));
                 assertThat(completed).isFalse();
                 assertThat(calls).hasValue(0);
             } finally {
@@ -363,31 +370,29 @@ class ListenerTest {
         final var listener = new Listener() {
             @Override
             public void onTaskEvent(final TaskEvent event) {
-                if (event.phase() == TaskPhase.BODY && event.name().equals("marker")) {
+                if (event.phase() == TaskPhase.CHILDREN && event.name().equals("marker")) {
                     blocked.countDown();
                     awaitIgnoringInterruption(releaseListener);
                 }
             }
         };
-        final var definition = Parallel.builder("root", Pool.named("p"))
-                .step(
-                        "active",
-                        () -> {
-                            active.countDown();
-                            try {
-                                allowBodyReturn.await();
-                            } catch (InterruptedException e) {
-                                interrupted.countDown();
-                                throw e;
-                            }
-                        },
-                        settings -> {
-                            settings.after(finalized::countDown);
-                            if (!close) {
-                                settings.timeout(Duration.ofSeconds(2));
-                            }
-                        })
-                .step("marker", () -> active.await(5, TimeUnit.SECONDS))
+        final var activeStep = Sequential.builder("active");
+        if (!close) {
+            activeStep.timeout(Duration.ofSeconds(2));
+        }
+        activeStep.after("after", context -> finalized.countDown()).step("body", context -> {
+            active.countDown();
+            try {
+                allowBodyReturn.await();
+            } catch (InterruptedException e) {
+                interrupted.countDown();
+                throw e;
+            }
+        });
+        final var definition = Parallel.builder("root")
+                .pool(Pool.named("p"))
+                .step(activeStep)
+                .step("marker", context -> active.await(5, TimeUnit.SECONDS))
                 .build();
         try (var runner = smallQueueRunner(listener, 10_000)) {
             final var run = startRun(runner, definition);
@@ -402,7 +407,7 @@ class ListenerTest {
                 final var result = run.get(5, TimeUnit.SECONDS);
                 assertThat(result.isQuiescent()).isTrue();
                 assertThat(result.failures()).isEmpty();
-                assertThat(result.status().kind()).isEqualTo(close ? Status.Kind.CANCELED : Status.Kind.FAILED);
+                assertThat(result.status().outcome()).isEqualTo(close ? Outcome.CANCELED : Outcome.FAILED);
                 assertThat(result.timedOutCount()).isEqualTo(close ? 0 : 1);
             } finally {
                 releaseListener.countDown();
@@ -425,7 +430,8 @@ class ListenerTest {
         };
         try (var runner = smallQueueRunner(listener, 500)) {
             final var run = startRun(
-                    runner, Sequential.builder("root").step("pass", () -> {}).build());
+                    runner,
+                    Sequential.builder("root").step("pass", context -> {}).build());
             try {
                 assertThat(completed.await(3, TimeUnit.SECONDS)).isTrue();
                 final var result = run.get(3, TimeUnit.SECONDS);
@@ -479,11 +485,11 @@ class ListenerTest {
         final var result = Runner.builder()
                 .listener(listener)
                 .build()
-                .run(Sequential.builder("root").step("work", () -> {}).build());
+                .run(Sequential.builder("root").step("work", context -> {}).build());
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(result.diagnostics())
-                .noneMatch(diagnostic -> diagnostic.contains(ReportingDispatcher.DRAIN_TIMEOUT_DIAGNOSTIC));
+                .noneMatch(diagnostic -> diagnostic.toString().contains(ReportingDispatcher.DRAIN_TIMEOUT_DIAGNOSTIC));
         assertThat(listener.events)
                 .anySatisfy(event -> assertThat(event.phase()).isEqualTo(TaskPhase.TERMINAL));
     }
@@ -505,9 +511,9 @@ class ListenerTest {
         final var result = Runner.builder()
                 .listener(listener)
                 .build()
-                .run(Sequential.builder("root").step("work", () -> {}).build());
+                .run(Sequential.builder("root").step("work", context -> {}).build());
 
-        assertThat(result.status().kind()).isEqualTo(Status.Kind.PASSED);
+        assertThat(result.status().outcome()).isEqualTo(Outcome.PASSED);
         assertThat(terminal).hasValue(result.occurrenceCount());
     }
 
@@ -520,7 +526,8 @@ class ListenerTest {
                 throw fatal;
             }
         };
-        final var definition = Sequential.builder("root").step("work", () -> {}).build();
+        final var definition =
+                Sequential.builder("root").step("work", context -> {}).build();
         try (var runner = Runner.builder()
                 .listener(listener)
                 .configuration(Configuration.of(Map.of(Configuration.LISTENER_QUEUE_CAPACITY, "1")))
@@ -547,7 +554,7 @@ class ListenerTest {
         final var release = new CountDownLatch(1);
         final var listener = new Listener() {
             @Override
-            public void onWarning(final String message) {
+            public void onDiagnostic(final Diagnostic diagnostic) {
                 listening.countDown();
                 try {
                     release.await();
@@ -557,12 +564,12 @@ class ListenerTest {
                 }
             }
         };
-        final var result = Runner.builder()
+        final var result = (ResultImpl) Runner.builder()
                 .listener(Listener.NOOP)
                 .build()
                 .run(Sequential.builder("root").build());
         try (var dispatcher = new ReportingDispatcher(listener, Configuration.of(Map.of()))) {
-            dispatcher.warning("waiting listener");
+            dispatcher.diagnostic(DiagnosticImpl.warning("TEST", "waiting listener"));
             assertThat(listening.await(5, TimeUnit.SECONDS)).isTrue();
             Thread.currentThread().interrupt();
             try {
@@ -605,7 +612,7 @@ class ListenerTest {
         }
 
         @Override
-        public void onDiscoveryCompleted(final Optional<Task> root) {
+        public void onDiscoveryCompleted(final Task root) {
             // Intentionally empty
         }
     }

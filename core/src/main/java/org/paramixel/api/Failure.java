@@ -16,7 +16,6 @@
 
 package org.paramixel.api;
 
-import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -24,78 +23,36 @@ import java.util.Optional;
  *
  * <p>A task can record several failures: an operation failure remains primary, and later finalization failures are
  * retained as supplementary failures. The original stack trace is never replaced.
+ *
+ * <p>This type is read-only; the framework supplies the only implementation.
  */
-public final class Failure {
-
-    private final String phase;
-    private final String message;
-    private final Throwable throwable;
-    private final boolean primary;
-
-    private Failure(final String phase, final String message, final Throwable throwable, final boolean primary) {
-        this.phase = phase;
-        this.message = message;
-        this.throwable = throwable;
-        this.primary = primary;
-    }
-
-    /**
-     * Creates a failure.
-     *
-     * @param phase the phase that failed, for example {@code BODY} or {@code AFTER}; must not be {@code null}
-     * @param message the description; must not be {@code null}
-     * @param throwable the cause, or {@code null} when no throwable is available
-     * @param primary whether this is the primary failure of the occurrence
-     * @return the failure; never {@code null}
-     * @throws NullPointerException if {@code phase} or {@code message} is {@code null}
-     */
-    public static Failure of(
-            final String phase, final String message, final Throwable throwable, final boolean primary) {
-        return new Failure(
-                Objects.requireNonNull(phase, "phase is null"),
-                Objects.requireNonNull(message, "message is null"),
-                throwable,
-                primary);
-    }
+public interface Failure {
 
     /**
      * Returns the phase name that failed.
      *
      * @return the phase name; never {@code null}
      */
-    public String phase() {
-        return phase;
-    }
+    String phase();
 
     /**
      * Returns the human-readable description.
      *
      * @return the description; never {@code null}
      */
-    public String message() {
-        return message;
-    }
+    String message();
 
     /**
      * Returns the cause, when one is available.
      *
      * @return the cause, or an empty optional
      */
-    public Optional<Throwable> throwable() {
-        return Optional.ofNullable(throwable);
-    }
+    Optional<Throwable> throwable();
 
     /**
      * Returns whether this is the primary failure.
      *
      * @return {@code true} for the first failure of the occurrence
      */
-    public boolean isPrimary() {
-        return primary;
-    }
-
-    @Override
-    public String toString() {
-        return phase + ": " + message + (primary ? " (primary)" : "");
-    }
+    boolean isPrimary();
 }

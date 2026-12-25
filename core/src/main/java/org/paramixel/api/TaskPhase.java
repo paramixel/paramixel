@@ -20,13 +20,13 @@ package org.paramixel.api;
  * The lifecycle phases reported by Paramixel.
  *
  * <p>The order of the constants is the normal phase order of a task occurrence:
- * {@code ADMITTED → CONDITION → BEFORE → BODY → CHILDREN → AFTER → TERMINAL}.
+ * {@code ADMITTED → CONDITION → BEFORE → CHILDREN → AFTER → TERMINAL}.
  * A task without a phase skips it. A {@code CONDITION} phase is reported only when the task declares a condition, and a
  * {@code TIMEOUT} event is reported only when a cooperative timeout expires.
  *
- * <p>A {@code BEFORE} or {@code AFTER} phase result is reported for an identified hook slot ({@code before[setUp]}). A
- * slot that holds a task subtree is reported as an occurrence under its owner instead, and that occurrence carries its
- * own phases.
+ * <p>A leaf task runs its hook in the {@code CHILDREN} phase, where a non-leaf task runs its children. A {@code BEFORE}
+ * or {@code AFTER} slot is always a task: it is reported as an occurrence under its owner whose slot is
+ * {@link TaskResult.Slot#BEFORE} or {@link TaskResult.Slot#AFTER}, and that occurrence carries its own phases.
  */
 public enum TaskPhase {
 
@@ -36,19 +36,16 @@ public enum TaskPhase {
     /** A runtime condition of the task was evaluated. */
     CONDITION,
 
-    /** A {@code before} hook ran. */
+    /** The {@code before} task of the occurrence completed. */
     BEFORE,
-
-    /** The task's own body operation ran. */
-    BODY,
 
     /** A cooperative timeout expired for the task's subtree. */
     TIMEOUT,
 
-    /** The task's direct child group ran. */
+    /** The task's direct child group ran, or the hook of a leaf task ran. */
     CHILDREN,
 
-    /** An {@code after} hook ran. */
+    /** The {@code after} task of the occurrence completed. */
     AFTER,
 
     /** The task reached its terminal status. */

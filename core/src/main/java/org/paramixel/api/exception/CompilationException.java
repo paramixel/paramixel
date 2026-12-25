@@ -17,6 +17,7 @@
 package org.paramixel.api.exception;
 
 import java.util.List;
+import org.paramixel.api.Diagnostic;
 
 /**
  * Thrown when a definition or execution plan fails validation before task execution.
@@ -31,7 +32,7 @@ public class CompilationException extends ParamixelException {
 
     private static final long serialVersionUID = 1L;
 
-    private final transient List<String> diagnostics;
+    private final transient List<Diagnostic> diagnostics;
 
     /**
      * Creates an exception with one message.
@@ -59,11 +60,11 @@ public class CompilationException extends ParamixelException {
      * @param diagnostics the individual diagnostics; must not be {@code null}
      * @param cause the cause, or {@code null}
      */
-    public CompilationException(final String message, final List<String> diagnostics, final Throwable cause) {
+    public CompilationException(final String message, final List<Diagnostic> diagnostics, final Throwable cause) {
         super(message, cause);
         this.diagnostics = List.copyOf(diagnostics);
-        for (String diagnostic : this.diagnostics) {
-            addSuppressed(new ParamixelException(diagnostic));
+        for (Diagnostic diagnostic : this.diagnostics) {
+            addSuppressed(new ParamixelException(diagnostic.toString()));
         }
     }
 
@@ -72,7 +73,7 @@ public class CompilationException extends ParamixelException {
      *
      * @return the immutable, ordered diagnostics; never {@code null}
      */
-    public List<String> diagnostics() {
+    public List<Diagnostic> diagnostics() {
         return diagnostics;
     }
 }

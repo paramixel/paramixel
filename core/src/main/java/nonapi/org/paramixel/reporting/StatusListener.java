@@ -18,13 +18,12 @@ package nonapi.org.paramixel.reporting;
 
 import java.io.PrintStream;
 import java.time.Duration;
-import java.util.Optional;
 import nonapi.org.paramixel.support.AnsiColor;
 import nonapi.org.paramixel.support.ElapsedTimeFormatter;
 import org.paramixel.api.Configuration;
+import org.paramixel.api.Diagnostic;
 import org.paramixel.api.Listener;
 import org.paramixel.api.Result;
-import org.paramixel.api.Task;
 import org.paramixel.api.TaskEvent;
 import org.paramixel.api.TaskPhase;
 import org.paramixel.api.Version;
@@ -62,18 +61,8 @@ public final class StatusListener implements Listener {
     }
 
     @Override
-    public void onDiscoveryCompleted(final Optional<Task> root) {
-        if (!console.enabled("status.header")) {
-            return;
-        }
-        if (root.isEmpty()) {
-            out.println(console.line(console.color(AnsiColor.BOLD_YELLOW_TEXT, "No task factories discovered")));
-        }
-    }
-
-    @Override
-    public void onWarning(final String message) {
-        out.println(console.line(console.color(AnsiColor.BOLD_YELLOW_TEXT, "warn") + " " + message));
+    public void onDiagnostic(final Diagnostic diagnostic) {
+        out.println(console.line(console.color(AnsiColor.BOLD_YELLOW_TEXT, "warn") + " " + diagnostic));
     }
 
     @Override
@@ -81,14 +70,20 @@ public final class StatusListener implements Listener {
         if (event.phase() != TaskPhase.TIMEOUT && event.phase() != TaskPhase.TERMINAL) {
             return;
         }
+        final var status = event.status().orElse(null);
+        if (status == null) {
+            return;
+        }
         final var timing = event.elapsed().map(console::elapsed).orElse("");
-        final var reason =
-                event.status().message().map(message -> " — " + message).orElse("");
-        out.println(console.line(console.label(event.status()) + " " + event.path() + timing + reason));
+        final var reason = status.message().map(message -> " — " + message).orElse("");
+        out.println(console.line(console.label(status) + " " + event.path() + timing + reason));
     }
 
     @Override
     public void onRunCompleted(final Result result) {
+        if (result.root().isEmpty() && console.enabled("status.header")) {
+            out.println(console.line(console.color(AnsiColor.BOLD_YELLOW_TEXT, "No task factories discovered")));
+        }
         if (!console.enabled("status.footer")) {
             return;
         }

@@ -16,15 +16,15 @@ Paramixel separates four things that are easy to conflate:
 
 ## The tree
 
-Definitions form an ordered containment tree. The compiler lowers it into scheduling edges and resource requirements: an
-ordered child group, success gates for bodies and children, and finalizers attached to their owning task. The scheduler
-never lets a parent finish while its children or finalizers are live.
+Definitions form an ordered containment tree of `Sequential` and `Parallel` nodes. The compiler lowers it into
+scheduling edges and resource requirements: an ordered child group, gates for conditions and slots, and finalizers
+attached to their owning task. The scheduler never lets a parent finish while its children or finalizers are live.
 
 ## Building and compiling are free
 
-Building and compiling do not execute lifecycle callbacks, task bodies, or runtime predicates. Discovery invokes
-factory and run-hook providers to obtain definitions before plan compilation. Bound values are rendered into report
-parameters when a definition is built.
+Building and compiling do not execute lifecycle callbacks or runtime conditions. Discovery invokes factory and run-hook
+providers to obtain definitions before plan compilation. Bound values are rendered into report parameters when a
+definition is built.
 
 - A definition can be validated without executing task callbacks.
 - A definition can be reused across runs and runner instances.
@@ -32,14 +32,14 @@ parameters when a definition is built.
 
 ## Execution
 
-Occurrences are admitted in deterministic depth-first order subject to resource eligibility. Named `Pool`s bound how
-many children of a parallel group are alive at once; exclusive locks serialize groups; waiting never occupies a worker.
+Occurrences are admitted in deterministic depth-first order subject to resource eligibility. `Pool`s bound how many
+children of a parallel group are alive at once; exclusive locks serialize groups; waiting never occupies a worker.
 
 ## Outcomes
 
-`Result.status()` is the semantic aggregate. `Result.exitCode()` applies the configured mapping. `Result.isQuiescent()`
-is `false` only when a callback ignored cooperative cancellation, in which case cleanup was withheld and the run is not
-reported as cleanly finalized.
+`Result.status()` is the semantic aggregate `Status` over `Outcome`. `Result.exitCode()` applies the configured mapping.
+`Result.isQuiescent()` is `false` only when a callback ignored cooperative cancellation, in which case cleanup was
+withheld and the run is not reported as cleanly finalized.
 
 Continue with:
 

@@ -71,12 +71,12 @@ public class FormatIdPathBenchmark {
 
         @Setup(Level.Trial)
         public void setup() {
-            final var builder = Parallel.builder(BenchmarkTree.class, "root", Pool.named("p"));
+            final var builder = Parallel.builder("root").pool(Pool.named("p"));
             for (var i = 0; i < size; i++) {
-                builder.step(BenchmarkTree.ID_NOOP);
+                builder.step("noop", BenchmarkTree::noop);
             }
             final CompiledPlan plan = new PlanCompiler(
-                            Configuration.of(Map.of("paramixel.parallelism.p", "8")), Map.of())
+                            Configuration.of(Map.of("paramixel.parallelism.p", "8")), Map.of(), 0L)
                     .compile(builder.build());
             occurrences = new ArrayList<>(plan.preOrder());
         }

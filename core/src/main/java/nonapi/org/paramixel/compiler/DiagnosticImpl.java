@@ -17,26 +17,16 @@
 package nonapi.org.paramixel.compiler;
 
 import java.util.Objects;
+import java.util.Optional;
+import org.paramixel.api.Diagnostic;
 
 /**
- * One validation finding produced by the plan compiler.
+ * The immutable implementation of {@link Diagnostic}.
  *
  * <p>Diagnostics are collected rather than thrown one at a time, so a single definition review can list every
  * independent problem. An error prevents execution; a warning does not.
  */
-public final class Diagnostic {
-
-    /**
-     * Diagnostic severity.
-     */
-    public enum Severity {
-
-        /** The plan is invalid and must not execute. */
-        ERROR,
-
-        /** The plan may execute, but the author should review the finding. */
-        WARNING
-    }
+public final class DiagnosticImpl implements Diagnostic {
 
     private final Severity severity;
     private final String code;
@@ -44,8 +34,18 @@ public final class Diagnostic {
     private final String path;
     private final String hint;
 
-    private Diagnostic(
-            final Severity severity, final String code, final String message, final String path, final String hint) {
+    /**
+     * Creates a diagnostic.
+     *
+     * @param severity the severity; must not be {@code null}
+     * @param code the stable rule identifier; must not be {@code null}
+     * @param path the task path, or an empty string for a run-level diagnostic; must not be {@code null}
+     * @param message the description; must not be {@code null}
+     * @param hint a concrete repair hint, or {@code null}
+     * @throws NullPointerException if a required argument is {@code null}
+     */
+    public DiagnosticImpl(
+            final Severity severity, final String code, final String path, final String message, final String hint) {
         this.severity = Objects.requireNonNull(severity, "severity is null");
         this.code = Objects.requireNonNull(code, "code is null");
         this.message = Objects.requireNonNull(message, "message is null");
@@ -62,66 +62,58 @@ public final class Diagnostic {
      * @param hint a concrete repair hint, or {@code null}
      * @return the diagnostic; never {@code null}
      */
-    public static Diagnostic error(final String code, final String path, final String message, final String hint) {
-        return new Diagnostic(Severity.ERROR, code, message, path, hint);
+    public static DiagnosticImpl error(final String code, final String path, final String message, final String hint) {
+        return new DiagnosticImpl(Severity.ERROR, code, path, message, hint);
     }
 
     /**
      * Creates a warning.
      *
      * @param code the stable rule identifier; must not be {@code null}
-     * @param path the task path; must not be {@code null}
+     * @param path the task path, or an empty string; must not be {@code null}
      * @param message the description; must not be {@code null}
      * @param hint a concrete review hint, or {@code null}
      * @return the diagnostic; never {@code null}
      */
-    public static Diagnostic warning(final String code, final String path, final String message, final String hint) {
-        return new Diagnostic(Severity.WARNING, code, message, path, hint);
+    public static DiagnosticImpl warning(
+            final String code, final String path, final String message, final String hint) {
+        return new DiagnosticImpl(Severity.WARNING, code, path, message, hint);
     }
 
     /**
-     * Returns the severity.
+     * Creates a run-level warning with an empty path.
      *
-     * @return the severity; never {@code null}
+     * @param code the stable rule identifier; must not be {@code null}
+     * @param message the description; must not be {@code null}
+     * @return the diagnostic; never {@code null}
      */
+    public static DiagnosticImpl warning(final String code, final String message) {
+        return new DiagnosticImpl(Severity.WARNING, code, "", message, null);
+    }
+
+    @Override
     public Severity severity() {
         return severity;
     }
 
-    /**
-     * Returns the stable rule identifier.
-     *
-     * @return the code; never {@code null}
-     */
+    @Override
     public String code() {
         return code;
     }
 
-    /**
-     * Returns the description.
-     *
-     * @return the message; never {@code null}
-     */
+    @Override
     public String message() {
         return message;
     }
 
-    /**
-     * Returns the task path.
-     *
-     * @return the path; never {@code null}
-     */
+    @Override
     public String path() {
         return path;
     }
 
-    /**
-     * Returns the repair hint.
-     *
-     * @return the hint, or {@code null}
-     */
-    public String hint() {
-        return hint;
+    @Override
+    public Optional<String> hint() {
+        return Optional.ofNullable(hint);
     }
 
     @Override

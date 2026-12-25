@@ -100,46 +100,39 @@ class CompileProofTest {
     }
 
     @Test
-    void namedModuleHooksAreValidatedWhileBuilding() throws Exception {
+    void namedModuleCompilesAgainstThePublicApi() throws Exception {
         final var moduleInfo = tempDir.resolve("module-info.java");
         Files.writeString(moduleInfo, "module sample { requires org.paramixel.api; }");
         final var source = tempDir.resolve("ModuleProbe.java");
         Files.writeString(source, """
                 package probe;
 
-                import org.paramixel.api.*;
-                import org.paramixel.api.exception.CompilationException;
+                import org.paramixel.api.Context;
+                import org.paramixel.api.Key;
+                import org.paramixel.api.Paramixel;
+                import org.paramixel.api.Sequential;
+                import org.paramixel.api.Task;
 
                 public final class ModuleProbe {
-                    @Paramixel.Id("check")
-                    public static void check(Context context) {}
+                    private static final Key<String> VALUE = Key.of("value", String.class);
 
-                    public static void main(String[] args) {
-                        var anchor = args[0].equals("open") ? HiddenHooks.class : ModuleProbe.class;
-                        var builder = Sequential.builder(anchor, "probe").body("check");
-                        if (args[0].equals("closed")) {
-                            try {
-                                builder.build();
-                                throw new AssertionError("Expected an inaccessible-hook diagnostic");
-                            } catch (CompilationException expected) {
-                                if (expected.diagnostics().stream().noneMatch(message ->
-                                        message.contains("inaccessible method") && message.contains("org.paramixel.api"))) {
-                                    throw new AssertionError(expected.diagnostics());
-                                }
-                            }
-                            return;
-                        }
-                        try (var runner = Runner.builder().listener(Listener.NOOP).build()) {
-                            if (!runner.run(builder).status().isPassed()) {
-                                throw new AssertionError("Expected the hook to execute");
-                            }
-                        }
+                    @Paramixel.TaskFactory
+                    public static Task factory() {
+                        return Sequential.builder("probe")
+                                .bind(VALUE, "value")
+                                .before("before", ModuleProbe::before)
+                                .step("work", ModuleProbe::work)
+                                .after("after", ModuleProbe::after)
+                                .build();
                     }
-                }
 
-                final class HiddenHooks {
-                    @Paramixel.Id("check")
-                    public static void check(Context context) {}
+                    private static void before(Context context) {}
+
+                    private static void work(Context context) {
+                        context.require(VALUE);
+                    }
+
+                    private static void after(Context context) {}
                 }
                 """);
         final var api = Path.of(
@@ -153,28 +146,6 @@ class CompileProofTest {
                 output.toString(),
                 moduleInfo.toString(),
                 source.toString());
-
-        final var modulePath = api + File.pathSeparator + output;
-        assertCommandSucceeds(
-                javaTool("java"), "--module-path", modulePath, "-m", "sample/probe.ModuleProbe", "closed");
-        assertCommandSucceeds(
-                javaTool("java"),
-                "--module-path",
-                modulePath,
-                "--add-exports",
-                "sample/probe=org.paramixel.api",
-                "-m",
-                "sample/probe.ModuleProbe",
-                "exported");
-        assertCommandSucceeds(
-                javaTool("java"),
-                "--module-path",
-                modulePath,
-                "--add-opens",
-                "sample/probe=org.paramixel.api",
-                "-m",
-                "sample/probe.ModuleProbe",
-                "open");
     }
 
     private void assertCommandSucceeds(final String... command) throws IOException, InterruptedException {
@@ -198,11 +169,14 @@ class CompileProofTest {
     }
 
     @Test
-    @DisplayName("API-01: the canonical per-environment fixture compiles without class tokens on steps")
+    @DisplayName("API-01: the canonical per-environment fixture compiles with typed keys and method-reference hooks")
     void basicTestExampleCompiles() throws IOException {
         assertCompiles("BasicStyleTest", """
                 import java.util.List;
+                import org.paramixel.api.Binder;
+                import org.paramixel.api.Bindings;
                 import org.paramixel.api.Context;
+                import org.paramixel.api.Key;
                 import org.paramixel.api.Parallel;
                 import org.paramixel.api.Paramixel;
                 import org.paramixel.api.Pool;
@@ -211,44 +185,42 @@ class CompileProofTest {
 
                 public final class BasicStyleTest {
 
-                    record Environment(String name) {}
+                    record Environment(String name) implements Binder {
+                        static final Key<Environment> ENVIRONMENT = Key.of("environment", Environment.class);
 
-                    private static final String ENVIRONMENT = "environment";
-                    private static final String SET_UP = "setUp";
-                    private static final String TEAR_DOWN = "tearDown";
+                        @Override
+                        public void bindTo(Bindings bindings) {
+                            bindings.bind(ENVIRONMENT, this);
+                        }
+                    }
 
                     @Paramixel.TaskFactory
-                    public static Task factory() throws Throwable {
-                        final var root = Parallel.builder(BasicStyleTest.class, "BasicStyleTest", Pool.named("environments"));
+                    public static Task factory() {
+                        final var root = Parallel.builder("BasicStyleTest").pool(Pool.named("environments"));
                         for (final var environment : List.of(new Environment("plain"), new Environment("tls"))) {
                             root.step(Sequential.builder(environment.name())
-                                    .bind(ENVIRONMENT, environment)
-                                    .before(SET_UP)
+                                    .bind(environment)
+                                    .before("setUp", BasicStyleTest::setUp)
                                     .step(Sequential.builder("tests")
-                                            .step("testHealthy")
-                                            .step("testTextMetrics")
-                                            .step("testOpenMetrics"))
-                                    .after(TEAR_DOWN));
+                                            .step("testHealthy", BasicStyleTest::testHealthy)
+                                            .step("testTextMetrics", BasicStyleTest::testTextMetrics)
+                                            .step("testOpenMetrics", BasicStyleTest::testOpenMetrics))
+                                    .after("tearDown", BasicStyleTest::tearDown));
                         }
                         return root.build();
                     }
 
-                    @Paramixel.Id(SET_UP)
-                    public static void setUp(final Context context) throws Exception {
-                        context.require(ENVIRONMENT, Environment.class).name();
+                    private static void setUp(final Context context) {
+                        context.require(Environment.ENVIRONMENT).name();
                     }
 
-                    @Paramixel.Id("testHealthy")
-                    public static void testHealthy(final Context context) {}
+                    private static void testHealthy(final Context context) {}
 
-                    @Paramixel.Id("testTextMetrics")
-                    public static void testTextMetrics(final Context context) {}
+                    private static void testTextMetrics(final Context context) {}
 
-                    @Paramixel.Id("testOpenMetrics")
-                    public static void testOpenMetrics(final Context context) {}
+                    private static void testOpenMetrics(final Context context) {}
 
-                    @Paramixel.Id(TEAR_DOWN)
-                    public static void tearDown(final Context context) {}
+                    private static void tearDown(final Context context) {}
                 }
                 """);
     }
@@ -259,6 +231,7 @@ class CompileProofTest {
         assertCompiles("KafkaStyleTest", """
                 import java.util.List;
                 import org.paramixel.api.Context;
+                import org.paramixel.api.Key;
                 import org.paramixel.api.Parallel;
                 import org.paramixel.api.Paramixel;
                 import org.paramixel.api.Pool;
@@ -269,49 +242,47 @@ class CompileProofTest {
 
                     record Environment(String name) {}
 
-                    private static final String ENVIRONMENT = "environment";
-                    private static final String MESSAGE = "message";
+                    private static final Key<Environment> ENVIRONMENT = Key.of("environment", Environment.class);
+                    private static final Key<String> MESSAGE = Key.of("message", String.class);
 
                     @Paramixel.TaskFactory
-                    public static Task factory() throws Throwable {
-                        final var root = Parallel.builder(KafkaStyleTest.class, "Kafka compatibility", Pool.named("environments"));
+                    public static Task factory() {
+                        final var root = Parallel.builder("Kafka compatibility").pool(Pool.named("environments"));
                         for (final var environment : List.of(new Environment("kafka-1"), new Environment("kafka-2"))) {
                             root.step(Sequential.builder(environment.name())
                                     .bind(ENVIRONMENT, environment)
-                                    .before("setUp")
-                                    .step(Sequential.builder("tests").step("produce").step("consume"))
-                                    .after("tearDown"));
+                                    .before("setUp", KafkaStyleTest::setUp)
+                                    .step(Sequential.builder("tests")
+                                            .step("produce", KafkaStyleTest::produce)
+                                            .step("consume", KafkaStyleTest::consume))
+                                    .after("tearDown", KafkaStyleTest::tearDown));
                         }
                         return root.build();
                     }
 
-                    @Paramixel.Id("setUp")
-                    public static void setUp(final Context context) throws Throwable {}
+                    private static void setUp(final Context context) throws Exception {}
 
-                    @Paramixel.Id("produce")
-                    public static void produce(final Context context) throws Throwable {
+                    private static void produce(final Context context) throws Throwable {
                         context.put(MESSAGE, "payload");
                     }
 
-                    @Paramixel.Id("consume")
-                    public static void consume(final Context context) {
-                        context.require(MESSAGE, String.class);
+                    private static void consume(final Context context) {
+                        context.require(MESSAGE);
                     }
 
-                    @Paramixel.Id("tearDown")
-                    public static void tearDown(final Context context) throws Throwable {}
+                    private static void tearDown(final Context context) throws Exception {}
                 }
                 """);
     }
 
     @Test
-    @DisplayName("API-03/06/07: nested subtrees, bodies with children, and heterogeneous matrices compile")
+    @DisplayName("API-03/06/07: nested subtrees and heterogeneous matrices compile")
     void nestedAndHeterogeneousExamplesCompile() throws IOException {
         assertCompiles("NestedStyleTest", """
                 import java.util.List;
                 import org.paramixel.api.Context;
+                import org.paramixel.api.Key;
                 import org.paramixel.api.Parallel;
-                import org.paramixel.api.Paramixel;
                 import org.paramixel.api.Pool;
                 import org.paramixel.api.Sequential;
                 import org.paramixel.api.Task;
@@ -324,58 +295,51 @@ class CompileProofTest {
 
                     static final class Two implements Fixture {}
 
-                    private static final String FIXTURE = "fixture";
-                    private static final String INDEX = "index";
+                    private static final Key<Fixture> FIXTURE = Key.of("fixture", Fixture.class);
+                    private static final Key<String> INDEX = Key.of("index", String.class);
 
                     public static Task definition() {
-                        final var root = Sequential.builder(NestedStyleTest.class, "Integration suite")
-                                .step("validateConfiguration");
+                        final var root = Sequential.builder("Integration suite")
+                                .step("validateConfiguration", NestedStyleTest::validateConfiguration);
                         for (final Fixture fixture : List.of(new One(), new Two())) {
                             root.step(Sequential.builder(fixture.getClass().getSimpleName())
                                     .bind(FIXTURE, fixture)
-                                    .before("verifySetup")
-                                    .step("verify")
-                                    .after("verifyTeardown"));
+                                    .before("verifySetup", NestedStyleTest::verifySetup)
+                                    .step("verify", NestedStyleTest::verify)
+                                    .after("verifyTeardown", NestedStyleTest::verifyTeardown));
                         }
-                        root.step(Sequential.builder("Group").step("ping"));
-                        final var matrix = Parallel.builder("Matrix", Pool.named("environments"));
+                        root.step(Sequential.builder("Group").step("ping", NestedStyleTest::ping));
+                        final var matrix = Parallel.builder("Matrix").pool(Pool.named("environments"));
                         for (final var name : List.of("a", "b")) {
                             matrix.step(Sequential.builder(name)
                                     .bind(INDEX, name)
                                     .step(Sequential.builder("Consume")
-                                            .body("consume")
-                                            .step(Parallel.builder("Record checks", Pool.named("checks"))
-                                                    .step("verifyPayload")
-                                                    .step("verifyHeaders"))));
+                                            .step("consume", NestedStyleTest::consume)
+                                            .step(Parallel.builder("Record checks")
+                                                    .parallelism(2)
+                                                    .step("verifyPayload", NestedStyleTest::verifyPayload)
+                                                    .step("verifyHeaders", NestedStyleTest::verifyHeaders))));
                         }
                         return root.step(matrix).build();
                     }
 
-                    @Paramixel.Id("validateConfiguration")
-                    public static void validateConfiguration(final Context context) {}
+                    private static void validateConfiguration(final Context context) {}
 
-                    @Paramixel.Id("verifySetup")
-                    public static void verifySetup(final Context context) {}
+                    private static void verifySetup(final Context context) {}
 
-                    @Paramixel.Id("verify")
-                    public static void verify(final Context context) {}
+                    private static void verify(final Context context) {}
 
-                    @Paramixel.Id("verifyTeardown")
-                    public static void verifyTeardown(final Context context) {}
+                    private static void verifyTeardown(final Context context) {}
 
-                    @Paramixel.Id("ping")
-                    public static void ping(final Context context) {}
+                    private static void ping(final Context context) {}
 
-                    @Paramixel.Id("consume")
-                    public static void consume(final Context context) {
-                        context.require(INDEX, String.class);
+                    private static void consume(final Context context) {
+                        context.require(INDEX);
                     }
 
-                    @Paramixel.Id("verifyPayload")
-                    public static void verifyPayload(final Context context) {}
+                    private static void verifyPayload(final Context context) {}
 
-                    @Paramixel.Id("verifyHeaders")
-                    public static void verifyHeaders(final Context context) {}
+                    private static void verifyHeaders(final Context context) {}
                 }
                 """);
     }
@@ -389,7 +353,7 @@ class CompileProofTest {
 
                 public final class ParallelIndependent {
                     public static void definition() {
-                        Parallel.builder("x", Pool.named("p")).independent();
+                        Parallel.builder("x").pool(Pool.named("p")).independent();
                     }
                 }
                 """);
@@ -403,15 +367,15 @@ class CompileProofTest {
 
                 public final class RawStringPool {
                     public static void definition() {
-                        Parallel.builder("x", "pool");
+                        Parallel.builder("x").pool("pool");
                     }
                 }
                 """);
     }
 
     @Test
-    @DisplayName("API-08: the typed authoring surface is not public")
-    void typedAuthoringSurfaceIsNotPublic() throws IOException {
+    @DisplayName("API-08: removed authoring forms do not compile")
+    void removedAuthoringFormsDoNotCompile() throws IOException {
         assertDoesNotCompile("TypedInstance", """
                 import static org.paramixel.api.Sequential.instance;
 
@@ -431,6 +395,16 @@ class CompileProofTest {
                 public final class TypedStep {
                     public static void definition() {
                         Sequential.builder("x").step("run", () -> {});
+                    }
+                }
+                """);
+
+        assertDoesNotCompile("RemovedDependent", """
+                import org.paramixel.api.Sequential;
+
+                public final class RemovedDependent {
+                    public static void definition() {
+                        Sequential.builder("x").dependent();
                     }
                 }
                 """);
