@@ -47,14 +47,18 @@ import org.paramixel.api.Status;
 @Threads(1)
 public class StatusQueryBenchmark {
 
+    private static final Status SHARED_PASSED = Status.passed();
+    private static final Status SHARED_FAILED = Status.failed("test");
+    private static final Status SHARED_SKIPPED = Status.skipped("test");
+    private static final Status SHARED_ABORTED = Status.aborted("test");
+
     @Benchmark
     public void queryConstants(QueryState state, Blackhole blackhole) {
         for (var i = 0; i < state.queryCount; i++) {
-            blackhole.consume(Status.PASSED.isPassed());
-            blackhole.consume(Status.FAILED.isFailed());
-            blackhole.consume(Status.SKIPPED.isSkipped());
-            blackhole.consume(Status.ABORTED.isAborted());
-            blackhole.consume(Status.PENDING.isPending());
+            blackhole.consume(SHARED_PASSED.isPassed());
+            blackhole.consume(SHARED_FAILED.isFailed());
+            blackhole.consume(SHARED_SKIPPED.isSkipped());
+            blackhole.consume(SHARED_ABORTED.isAborted());
         }
     }
 
@@ -65,7 +69,6 @@ public class StatusQueryBenchmark {
             blackhole.consume(state.dynamicFailed.isFailed());
             blackhole.consume(state.dynamicSkipped.isSkipped());
             blackhole.consume(state.dynamicAborted.isAborted());
-            blackhole.consume(state.dynamicPending.isPending());
         }
     }
 
@@ -79,15 +82,13 @@ public class StatusQueryBenchmark {
         private Status dynamicFailed;
         private Status dynamicSkipped;
         private Status dynamicAborted;
-        private Status dynamicPending;
 
         @Setup(Level.Trial)
         public void setup() {
-            dynamicPassed = Status.PASSED;
+            dynamicPassed = Status.passed();
             dynamicFailed = Status.failed("test");
             dynamicSkipped = Status.skipped("test");
             dynamicAborted = Status.aborted("test");
-            dynamicPending = Status.PENDING;
         }
     }
 }

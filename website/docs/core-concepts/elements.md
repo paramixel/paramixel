@@ -1,60 +1,82 @@
 ---
-title: Building Action Trees
-description: How to compose actions and access fixtures through Context.
+title: Lifecycle and Scope
+description: Fixture ownership, phases, finalization order, and failure precedence.
 ---
 
-# Building Action Trees
+# Lifecycle and Scope
 
-Paramixel composes tests from action classes under `org.paramixel.api.action`. Each configurable action type is built through a `Builder`; terminal action types use static factory methods. The result is an immutable `Action` that can be nested into a larger execution tree.
+## Fixture ownership
 
-See [Built-in Actions and When to Use Them](actions) for the complete list of 15 built-in action subtypes.
-
-## Fixture access
-
-`Context` exposes fixture instances by type where an `Instance` action provides the fixture:
-
-```java
-import org.paramixel.api.Context;
-import static org.paramixel.api.action.Step.step;
-
-var verify = step(
-        "verify fixture",
-        Context.withInstance(MyFixture.class, fixture -> fixture.verify()));
-```
-
-Use `context.instance(Type.class)` for an `Optional` or `context.requireInstance(Type.class)` when the fixture is required.
-
-## Data-driven subtrees
-
-`Each` is a utility class in `org.paramixel.api.action` for generating action subtrees from iterable inputs. It is not an `Action` subtype; it is a factory that produces action trees ready for composition.
+A fixture is an ordinary object a hook creates and stores in the context under a typed `Key`. There is no instance type
+and no factory the framework owns: the `before` task builds it, the steps read it by key, and the `after` task releases
+it. Data that already exists when the plan is built is declared with `bind` instead, so it is also reported as a plan
+parameter.
 
 ```java
-import java.util.List;
-import org.paramixel.api.action.Action;
-import org.paramixel.api.action.Each;
-import static org.paramixel.api.action.Sequential.sequential;
-import static org.paramixel.api.action.Step.step;
+private static final Key<Environment> ENVIRONMENT = Key.of("environment", Environment.class);
+private static final Key<Scenario> FIXTURE = Key.of("fixture", Scenario.class);
 
-var users = List.of("ada", "grace", "linus");
+Sequential.builder("scenario")
+        .bind(ENVIRONMENT, environment)
+        .before("start", MySuite::start)
+        .step("verify", MySuite::verify)
+        .after("stop", MySuite::stop);
 
-Action spec = Each.sequential("user checks", users,
-        user -> sequential("check " + user)
-                .child(step("load", ctx -> loadUser(user)))
-                .child(step("verify", ctx -> verifyUser(user))))
-        .build();
+private static void start(final Context context) {
+    final var fixture = new Scenario(context.require(ENVIRONMENT));
+    context.put(FIXTURE, fixture);
+    fixture.start();
+}
+
+private static void stop(final Context context) {
+    context.find(FIXTURE).ifPresent(Scenario::stop);
+}
 ```
 
-```text
-user checks
-├── check ada
-│   ├── load
-│   └── verify
-├── check grace
-│   ├── load
-│   └── verify
-└── check linus
-    ├── load
-    └── verify
+- The fixture belongs to the scope of the group that created it, so every descendant resolves it and parallel siblings
+  never share one.
+- Task hooks run only after plan compilation, when the occurrence is admitted. Bound values are rendered when the
+  definition is built; discovery providers run before compilation to obtain definitions.
+- An `after` task uses `find`, so a partially completed `before` task cannot mask the original failure.
+- A `before` hook that throws must clean up objects it acquired but never stored, because Paramixel can only release
+  what a later `after` hook can `find`.
+
+## Phases
+
+```
+admission → condition → before → children (or leaf hook) → after → terminal
 ```
 
-See [Data-Driven Testing](data-driven-testing) for details on `Each.sequential()` and `Each.parallel()`.
+| Situation | Scope | Normal work | After | Terminal |
+| --- | --- | --- | --- | --- |
+| Never admitted | absent | never | never | `SKIPPED`/`CANCELED` with reason |
+| Condition false | absent | never | never | `SKIPPED` with reason |
+| `before` task fails | present | children skipped | runs | failure preserved |
+| Hook or child fails | present | dependent siblings skipped | runs | aggregate |
+| `after` task fails | present | already settled | — | cleanup failure retained |
+| Success | present | normal | runs | `PASSED` |
+
+A node has one `before` slot and one `after` slot. Each slot is always a task and runs as an occurrence under its
+owner: the console and report trees show it there with a `[before]` or `[after]` marker (`Slot.BEFORE`/`Slot.AFTER` in
+the result), and a subtree slot keeps its own children beneath it. The slot is part of the owner's scope chain, so a
+value it `put`s inside a `Sequential` is visible to the owner's steps, while a value written inside a `Parallel` branch
+stays in that branch.
+
+## Scope and sharing
+
+- A scope owner is the run root, every direct child of a `Parallel` group, and every task carrying `retry` or `repeat`.
+- A bound value is visible from the node that declared it downward, nearest declaration first. Bindings are plan
+  parameters: `put` on a bound key name throws `ContextException`, and `remove` cannot delete a binding.
+- A parallel group's children each own a scope, so they never see each other's entries. The fixture decides what is
+  thread-safe; Paramixel does not synchronize shared objects.
+- Objects that are not thread-safe belong in separate child scopes or behind `isolated(lockName)`.
+
+## Failure precedence
+
+The operation's failure is primary. Later finalization failures are appended in attempt order, and the original stack
+trace is never replaced. A parent aggregates `FAILED > CANCELED > ABORTED > SKIPPED > PASSED`.
+
+## No implicit closing
+
+Paramixel does not close a fixture merely because it implements `AutoCloseable`. Use the `after` slot so ownership and
+the exact release point stay explicit and cannot double-close.

@@ -1,35 +1,68 @@
 ---
 title: API Overview
-description: Overview of Paramixel public packages.
+description: The public surface of Paramixel 7.
 ---
 
 # API Overview
 
-Paramixel's public API is under `org.paramixel.api`.
+The public API is `org.paramixel.api`, with sub-packages for exceptions, selectors, and support types.
 
-## Main entry points
+| Type | Role |
+| --- | --- |
+| `Task` | The immutable definition: a sealed interface implemented by `Sequential` and `Parallel` |
+| `Sequential`, `Parallel` | The two node kinds, each with a static `builder` factory |
+| `TaskBuilder`, `SequentialBuilder`, `ParallelBuilder` | Authoring |
+| `Hook`, `Condition`, `RepeatCondition` | The functional interfaces a definition refers to as method references or lambdas |
+| `TaskSource` | Anything that produces a `Task`: a built task or a builder |
+| `Key`, `Binder`, `Bindings` | Typed context keys and reusable binding contributors |
+| `Pool` | Logical concurrency budget (a value object) |
+| `Context` | Per-occurrence metadata plus the scope's typed state store |
+| `Configuration` | Typed access to configuration properties |
+| `Runner` | Compile, schedule, report; one run at a time |
+| `Result`, `TaskResult`, `PhaseResult`, `Failure`, `Diagnostic` | Immutable outcome model |
+| `Outcome`, `Status` | The outcome enum and the immutable status value wrapping it |
+| `TaskPhase` | Lifecycle phases reported by events |
+| `Listener`, `TaskEvent` | Event contract |
+| `Paramixel` | Discovery annotations: `@TaskFactory`, `@BeforeRun`, `@AfterRun`, `@Priority`, `@Disabled`, `@Tag`, `@Tags` |
+| `Launcher` | CLI entry point that owns `System.exit` |
+| `Version` | The framework version string |
+| `selector.Selector` | Discovery selection |
+| `support.RetryPolicy`, `support.RepeatPolicy`, `support.Backoff` | Retry and repetition policies and delay schedules |
+| `exception.*` | `ParamixelException` and its subtypes; see [Exceptions](../api/exception-reference) |
 
-- `Runner` executes actions, selectors, or classpath-discovered factories.
-- `Configuration` provides typed access to properties.
-- `Listener` receives discovery, run, and descriptor callbacks.
-- `Result` exposes the root `Descriptor` and aggregate outcome.
-- `Descriptor` represents one execution occurrence in the tree.
-- `Context` provides runtime services to actions (configuration, fixture access).
-- `Status` represents execution state with severity aggregation.
-- `Paramixel` contains annotations used by discovery and annotation resolution.
+## Minimal example
 
-## Action package
+```java
+private static final Key<String> BROWSER = Key.of("browser", String.class);
 
-`org.paramixel.api.action` contains `Action` (sealed interface with 15 subtypes), `Builder` (sealed interface with 12 subtypes), and built-in action types: `Step`, `Assert`, `Sequential`, `Sequence` _(deprecated — use `Sequential`)_, `Parallel`, `Scope`, `Static` _(deprecated — use `Scope`)_, `Instance`, `Delay`, `Repeat` _(deprecated — use `Loop`)_, `Loop`, `Timeout`, `Conditional`, `Isolated`, `Until` _(deprecated — use `Loop`)_, and the `Each` data-driven utility.
+@Paramixel.TaskFactory
+public static Task factory() {
+    return Sequential.builder("Smoke tests")
+            .step("ping", SmokeTest::ping)
+            .step("version", SmokeTest::version)
+            .build();
+}
 
-## Selector package
+private static void ping(final Context context) {
+    // ...
+}
 
-`org.paramixel.api.selector` contains discovery selectors for package, class, tag, and boolean composition.
+private static void version(final Context context) {
+    // ...
+}
 
-## Support package
+try (Runner runner = Runner.builder().build()) {
+    Result result = runner.run(factory());
+    System.exit(result.exitCode());
+}
+```
 
-`org.paramixel.api.support` contains `Retry` and `CleanUp` utilities.
+## Guarantees that shape the API
 
-## Exception package
-
-`org.paramixel.api.exception` contains framework and outcome exceptions.
+1. Definitions are immutable and lazy.
+2. Runner flags are validated before discovery providers are invoked. Plan validation completes before task callbacks
+   run; discovery providers run first to obtain the definitions.
+3. Pools are logical budgets, not thread pools.
+4. Waiting never occupies a worker thread.
+5. Timeouts are cooperative; non-quiescent work is reported honestly.
+6. `Result` is a single immutable source of truth for console, file, and integration reporting.

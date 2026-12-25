@@ -16,37 +16,37 @@
 
 package examples.annotation.tags;
 
-import static org.paramixel.api.Context.withInstance;
-import static org.paramixel.api.action.Instance.instance;
-import static org.paramixel.api.action.Step.step;
-
+import org.paramixel.api.Context;
 import org.paramixel.api.Paramixel;
-import org.paramixel.api.action.Action;
+import org.paramixel.api.Sequential;
+import org.paramixel.api.Task;
 
 /**
- * Example test class annotated with {@code @Paramixel.Tag("smoke")} to demonstrate
- * tag-based test selection.
+ * Example factory tagged as {@code "smoke"} for tag-based selection.
+ *
+ * <p>The annotation is the only source of tags; tags select suites, not hooks, so the step below is not tagged.
  */
 public class SmokeTaggedTest {
 
     /**
-     * Returns a no-op action tagged as {@code "smoke"}.
+     * Returns a definition tagged as {@code "smoke"}.
      *
-     * @return a no-op action
+     * @return the definition
      */
-    @Paramixel.Factory
+    @Paramixel.TaskFactory
     @Paramixel.Tag("smoke")
-    public static Action factory() {
-        return instance("SmokeTaggedTest", SmokeTaggedTest::new)
-                .body(step("test()", withInstance(SmokeTaggedTest.class, SmokeTaggedTest::test)))
+    public static Task factory() {
+        return Sequential.builder("SmokeTaggedTest")
+                .step("test", SmokeTaggedTest::test)
                 .build();
     }
 
-    public SmokeTaggedTest() {
-        // Intentionally empty
-    }
-
-    public void test() {
+    /**
+     * Trivial body so the example stays focused on selection.
+     *
+     * @param context the execution context
+     */
+    private static void test(final Context context) {
         // Intentionally empty
     }
 }

@@ -1,50 +1,66 @@
 ---
 title: Troubleshooting
-description: Common discovery, configuration, and execution issues.
+description: Common failures and the invariant behind them.
 ---
 
 # Troubleshooting
 
-## No factories discovered
+## "Task 'suite': timeout(...) must be called before the first step(...)"
 
-Check that factory methods are public static, annotated with `@Paramixel.Factory`, and return `Action`, `Builder`, or `null`. If you expect discovery to fail the build when empty, set:
+Builder settings (`before`, `bind`, `onlyIf`, `tags`, `shuffle`, `timeout`, `retry`, `repeat`, `isolated`, `independent`,
+`pool`, `parallelism`) must be called before the first `step(...)`. Move them up the chain so the builder reads in
+execution order; only `after(...)` may be called at any time.
 
-```properties
-paramixel.failIfNoTests=true
-```
+## "Task 'suite': timeout(...) has already been called"
 
-## Factory is not selected
+Each setting and each hook slot may be called at most once per builder. Compose several setup or cleanup phases into one
+task, for example `.after(Sequential.builder("cleanup").independent().step("stop-app", ...).step("stop-db", ...))`.
 
-Check filters:
+## "Duplicate bind name on task 'suite': environment"
 
-```bash
--Dparamixel.match.package.regex=...
--Dparamixel.match.class.regex=...
--Dparamixel.match.tag.regex=...
-```
+A node bound the same key name twice, either with `bind(key, value)` or a `Binder`, or bound two keys with the same name
+and different types. Names must be unique per node. Two keys with the same name on different nodes are allowed and the
+nearest declaration wins.
 
-Regex filters use `matches()` semantics. The regex must match the entire string. To match substrings, use wildcards such as `.*pattern.*`.
+## "Pool 'x' is already active on this ancestry path"
 
-## Factory is skipped
+Nested groups named the same pool. Use a different pool name for nested groups, or leave `pool(...)` off so each
+`Parallel` uses its own anonymous pool. The restriction is intentional so a capacity change cannot turn a passing plan
+into a deadlock.
 
-A factory returning `null` creates a skipped action outcome. A method annotated with `@Paramixel.Disabled` is excluded from discovery entirely.
+## "Context entry ... holds X but Y was requested" / `ContextException` on a typed key
 
-## Report file missing
+`require(key)` and `find(key)` check the stored value against the key's type, and a missing entry fails `require`.
+Use a `Key<T>` whose type matches the stored value, and use `find(key)` where absence is expected — typically in an
+`after` task releasing whatever a partial `before` managed to store.
 
-Set `paramixel.report.file` and ensure the process can write the parent directory.
+## `put(...)` or `remove(...)` throws `ContextException`
 
-## Unexpected exit code
+The key name is declared with `bind` in a visible scope. A binding is a plan parameter and cannot be overridden or
+removed by runtime state. Use a distinct key for runtime state created in a `before` task.
 
-`paramixel.failureOnAbort` defaults to `true`; aborted results produce failing exit codes by default. Set `paramixel.failureOnSkip=true` if skipped results should also fail CI. Use `paramixel.failFast=true` to stop scheduling remaining tests after the first failed or aborted action.
+## Everything is `SKIPPED`
 
-## Runtime property changes are ignored
+- A dependent sequence stops after the first non-passing child, including `ABORTED` and `SKIPPED`.
+- An `onlyIf(...)` condition evaluated to false.
+- A `before` task failed, so its children were skipped.
+- A discovery run had `paramixel.failFast=true` and an earlier factory failed.
 
-`Configuration.defaultConfiguration()` caches its result indefinitely after the first
-call per classloader. If you call `System.setProperty()` mid-run expecting it to take
-effect, the cached configuration will be returned instead.
+Inspect the child `reason()` and the parent `phases()`; a skipped child always carries an explicit reason.
 
-**Workaround:** Use `Configuration.systemConfiguration()` to get a fresh snapshot
-of current system properties, or construct a `Configuration.of(...)` map with your
-desired overrides and pass it to the `Runner.Builder`.
+## `result.isQuiescent()` is false
 
-See [Configuration Caching](../api/configuration#caching) for details.
+A callback ignored interruption after a timeout or cancellation. Cleanup was withheld on purpose to avoid touching
+resources that are still being mutated, permits remain held, and the exit code is non-zero. Fix the callback to honor
+interruption (for example, let `InterruptedException` propagate).
+
+## A listener exception broke reporting but not the test
+
+Listener failures are isolated and recorded as `LISTENER_FAILURE` diagnostics. Check `result.diagnostics()` and the
+`onDiagnostic` callback.
+
+## Nothing was discovered
+
+`Runner.run()` with no matching `@Paramixel.TaskFactory` reports `SKIPPED` and fails by default
+(`paramixel.failIfNoTests=true`). Check the selector, `@Disabled`, and tag filters. A factory that returns `null` is an
+explicit skip and is reported with a `FACTORY_SKIPPED` diagnostic.

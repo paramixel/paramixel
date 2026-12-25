@@ -17,53 +17,71 @@
 package examples.loop;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.paramixel.api.action.Loop.loop;
-import static org.paramixel.api.action.Sequential.sequential;
-import static org.paramixel.api.action.Step.step;
 
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.paramixel.api.Context;
 import org.paramixel.api.Paramixel;
 import org.paramixel.api.Runner;
-import org.paramixel.api.action.Action;
-import org.paramixel.api.action.Loop;
+import org.paramixel.api.Sequential;
+import org.paramixel.api.Task;
+import org.paramixel.api.support.Backoff;
+import org.paramixel.api.support.RepeatPolicy;
 
 /**
- * Demonstrates the {@link org.paramixel.api.action.Loop} action with an
- * exponential inter-iteration delay ({@link org.paramixel.api.action.Loop.DelayPolicy.Exponential}).
- * Verifies that the loop runs all iterations with the delay policy applied.
+ * Demonstrates an exponential, capped delay schedule between iterations.
+ *
+ * <p>Delay arithmetic saturates at the configured maximum, so a large iteration bound cannot overflow a duration.
  */
 public class LoopWithExponentialDelayTest {
 
     private static final AtomicInteger iterationCount = new AtomicInteger();
 
     /**
-     * Runs the action factory and exits the JVM.
+     * Runs the factory and exits the JVM.
      *
      * @param args command-line arguments (ignored)
      */
     public static void main(final String[] args) {
         resetCounts();
-        Runner.defaultRunner().runAndExit(factory());
+        System.exit(Runner.builder().build().run(factory()).exitCode());
     }
 
     /**
-     * Builds an action tree that exercises loop with exponential inter-iteration delay.
+     * Builds the definition.
      *
-     * @return the action tree for this test
+     * @return the definition for this test
      */
-    @Paramixel.Factory
-    public static Action factory() {
+    @Paramixel.TaskFactory
+    public static Task factory() {
         resetCounts();
-        return sequential("loop-exponential-delay-example")
-                .child(loop("poll")
-                        .body(step("check", context -> iterationCount.incrementAndGet()))
-                        .maxIterations(4)
-                        .delay(new Loop.DelayPolicy.Exponential(Duration.ofMillis(50))))
-                .child(step("validate", context -> {
-                    assertThat(iterationCount.get()).isEqualTo(4);
-                }))
+        return Sequential.builder("loop-exponential-delay-example")
+                .step(Sequential.builder("poll")
+                        .repeat(RepeatPolicy.builder()
+                                .maxIterations(4)
+                                .backoff(Backoff.exponential(Duration.ofMillis(10), Duration.ofMillis(40)))
+                                .build())
+                        .step("check", LoopWithExponentialDelayTest::check))
+                .step("validate", LoopWithExponentialDelayTest::validate)
                 .build();
+    }
+
+    /**
+     * Counts one iteration.
+     *
+     * @param context the execution context
+     */
+    private static void check(final Context context) {
+        iterationCount.incrementAndGet();
+    }
+
+    /**
+     * Confirms every iteration ran.
+     *
+     * @param context the execution context
+     */
+    private static void validate(final Context context) {
+        assertThat(iterationCount.get()).isEqualTo(4);
     }
 
     private static void resetCounts() {

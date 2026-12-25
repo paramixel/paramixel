@@ -16,330 +16,254 @@
 
 package org.paramixel.api;
 
-import java.util.List;
+import java.util.Collection;
 import java.util.Objects;
 import java.util.Optional;
-import nonapi.org.paramixel.exception.UserCodeException;
-import nonapi.org.paramixel.support.UnrecoverableErrors;
-import org.paramixel.api.exception.AbortedException;
-import org.paramixel.api.exception.FailException;
-import org.paramixel.api.exception.SkipException;
 
 /**
- * Represents the local execution state of a descriptor.
+ * The terminal outcome of one execution occurrence, phase, or attempt, with an optional human-readable reason and an
+ * optional throwable.
  *
- * <p>A descriptor starts in {@link #PENDING}, transitions to {@link #RUNNING}, and then
- * reaches exactly one terminal status: {@link #PASSED}, {@link #FAILED}, {@link #SKIPPED},
- * or {@link #ABORTED}.
+ * <p>A status holds an {@link Outcome} only; in-flight lifecycle position is reported by
+ * {@link TaskEvent#phase()} and {@link TaskResult#phases()}. Instances are immutable; compare with
+ * {@link #outcome()} rather than with message-carrying instances, because a status that carries a message is not equal
+ * to the message-free status for the same outcome.
  *
- * <p>Instances are immutable. The canonical instances are available as static constants
- * on this class. Terminal statuses carrying a message or throwable can be created via
- * the named factory methods {@link #failed(String)}, {@link #skipped(String)}, and
- * {@link #aborted(String)}.
+ * <p>Two outcomes are easy to confuse and are deliberately distinct:
  *
- * <p>Outcome detail carried by a status is exposed through {@link #message()} and
- * {@link #throwable()}.
+ * <ul>
+ *   <li>{@link Outcome#ABORTED} — the test code decided that a precondition or assumption did not hold
+ *       ({@link org.paramixel.api.exception.AbortException}). The task is not a failure and not a cancellation.</li>
+ *   <li>{@link Outcome#CANCELED} — the run, a shutdown, or a timeout on an enclosing task stopped this task
+ *       cooperatively. The task never produced a verdict of its own. A task whose own timeout expires is
+ *       {@link Outcome#FAILED} with an explicit timeout reason; only its descendants are {@link Outcome#CANCELED}.</li>
+ * </ul>
+ *
+ * <p>Aggregation uses the fixed severity order {@code FAILED > CANCELED > ABORTED > SKIPPED > PASSED}
+ * (see {@link #mostSevere(Collection)}).
  */
 public final class Status {
 
-    /**
-     * Descriptor has been discovered but has not started execution.
-     */
-    public static final Status PENDING = new Status("PENDING");
-
-    /**
-     * Descriptor execution has started and has not yet reached a terminal state.
-     */
-    public static final Status RUNNING = new Status("RUNNING");
-
-    /**
-     * Descriptor completed without errors or exceptions.
-     */
-    public static final Status PASSED = new Status("PASSED");
-
-    /**
-     * Descriptor completed with a failure.
-     */
-    public static final Status FAILED = new Status("FAILED");
-
-    /**
-     * Descriptor was deliberately skipped and did not perform normal work.
-     */
-    public static final Status SKIPPED = new Status("SKIPPED");
-
-    /**
-     * Descriptor was aborted due to a failed precondition or assumption.
-     */
-    public static final Status ABORTED = new Status("ABORTED");
-
-    private final String statusName;
+    private final Outcome outcome;
     private final String message;
     private final Throwable throwable;
 
-    private Status(final String statusName) {
-        this.statusName = statusName;
-        this.message = null;
-        this.throwable = null;
-    }
-
-    private Status(final String statusName, final String message) {
-        this.statusName = statusName;
-        this.message = message;
-        this.throwable = null;
-    }
-
-    private Status(final String statusName, final String message, final Throwable throwable) {
-        this.statusName = statusName;
+    private Status(final Outcome outcome, final String message, final Throwable throwable) {
+        this.outcome = Objects.requireNonNull(outcome, "outcome is null");
         this.message = message;
         this.throwable = throwable;
     }
 
     /**
-     * Creates a {@code FAILED} status with a message.
+     * Creates a {@code PASSED} status.
      *
-     * @param message the status message; must not be {@code null}
-     * @return a failed status with the given message
-     * @throws NullPointerException if {@code message} is {@code null}
+     * @return the status; never {@code null}
      */
-    public static Status failed(final String message) {
-        Objects.requireNonNull(message, "message is null");
-        return new Status("FAILED", message);
+    public static Status passed() {
+        return new Status(Outcome.PASSED, null, null);
     }
 
     /**
-     * Creates a {@code FAILED} status with a message and throwable.
+     * Creates a {@code SKIPPED} status.
      *
-     * @param message the status message; must not be {@code null}
-     * @param throwable the throwable associated with the status; must not be {@code null}
-     * @return a failed status with the given message and throwable
-     * @throws NullPointerException if any argument is {@code null}
-     */
-    public static Status failed(final String message, final Throwable throwable) {
-        Objects.requireNonNull(message, "message is null");
-        Objects.requireNonNull(throwable, "throwable is null");
-        return new Status("FAILED", message, throwable);
-    }
-
-    /**
-     * Creates a {@code SKIPPED} status with a message.
-     *
-     * @param message the status message; must not be {@code null}
-     * @return a skipped status with the given message
+     * @param message the reason; must not be {@code null}
+     * @return the status; never {@code null}
      * @throws NullPointerException if {@code message} is {@code null}
      */
     public static Status skipped(final String message) {
-        Objects.requireNonNull(message, "message is null");
-        return new Status("SKIPPED", message);
+        return new Status(Outcome.SKIPPED, Objects.requireNonNull(message, "message is null"), null);
     }
 
     /**
-     * Creates a {@code SKIPPED} status with a message and throwable.
+     * Creates a {@code SKIPPED} status carrying a throwable.
      *
-     * @param message the status message; must not be {@code null}
-     * @param throwable the throwable associated with the status; must not be {@code null}
-     * @return a skipped status with the given message and throwable
+     * @param message the reason; must not be {@code null}
+     * @param throwable the cause; must not be {@code null}
+     * @return the status; never {@code null}
      * @throws NullPointerException if any argument is {@code null}
      */
     public static Status skipped(final String message, final Throwable throwable) {
-        Objects.requireNonNull(message, "message is null");
-        Objects.requireNonNull(throwable, "throwable is null");
-        return new Status("SKIPPED", message, throwable);
+        return new Status(
+                Outcome.SKIPPED,
+                Objects.requireNonNull(message, "message is null"),
+                Objects.requireNonNull(throwable, "throwable is null"));
     }
 
     /**
-     * Creates a {@code ABORTED} status with a message.
+     * Creates an {@code ABORTED} status.
      *
-     * @param message the status message; must not be {@code null}
-     * @return an aborted status with the given message
+     * @param message the reason; must not be {@code null}
+     * @return the status; never {@code null}
      * @throws NullPointerException if {@code message} is {@code null}
      */
     public static Status aborted(final String message) {
-        Objects.requireNonNull(message, "message is null");
-        return new Status("ABORTED", message);
+        return new Status(Outcome.ABORTED, Objects.requireNonNull(message, "message is null"), null);
     }
 
     /**
-     * Creates a {@code ABORTED} status with a message and throwable.
+     * Creates an {@code ABORTED} status carrying a throwable.
      *
-     * @param message the status message; must not be {@code null}
-     * @param throwable the throwable associated with the status; must not be {@code null}
-     * @return an aborted status with the given message and throwable
+     * @param message the reason; must not be {@code null}
+     * @param throwable the cause; must not be {@code null}
+     * @return the status; never {@code null}
      * @throws NullPointerException if any argument is {@code null}
      */
     public static Status aborted(final String message, final Throwable throwable) {
-        Objects.requireNonNull(message, "message is null");
-        Objects.requireNonNull(throwable, "throwable is null");
-        return new Status("ABORTED", message, throwable);
+        return new Status(
+                Outcome.ABORTED,
+                Objects.requireNonNull(message, "message is null"),
+                Objects.requireNonNull(throwable, "throwable is null"));
     }
 
     /**
-     * Returns the name of this status.
+     * Creates a {@code CANCELED} status.
      *
-     * <p>The name matches the canonical constant name: {@code "PENDING"}, {@code "RUNNING"},
-     * {@code "PASSED"}, {@code "FAILED"}, {@code "SKIPPED"}, or {@code "ABORTED"}.
-     *
-     * @return the status name; never {@code null}
+     * @param message the reason; must not be {@code null}
+     * @return the status; never {@code null}
+     * @throws NullPointerException if {@code message} is {@code null}
      */
-    public String name() {
-        return statusName;
+    public static Status canceled(final String message) {
+        return new Status(Outcome.CANCELED, Objects.requireNonNull(message, "message is null"), null);
     }
 
     /**
-     * Returns whether this status means execution has not started.
+     * Creates a {@code CANCELED} status carrying a throwable.
      *
-     * @return {@code true} when pending
+     * @param message the reason; must not be {@code null}
+     * @param throwable the cause; must not be {@code null}
+     * @return the status; never {@code null}
+     * @throws NullPointerException if any argument is {@code null}
      */
-    public boolean isPending() {
-        return this == PENDING || "PENDING".equals(statusName);
+    public static Status canceled(final String message, final Throwable throwable) {
+        return new Status(
+                Outcome.CANCELED,
+                Objects.requireNonNull(message, "message is null"),
+                Objects.requireNonNull(throwable, "throwable is null"));
     }
 
     /**
-     * Returns whether this status means execution is in progress.
+     * Creates a {@code FAILED} status.
      *
-     * @return {@code true} when running
+     * @param message the reason; must not be {@code null}
+     * @return the status; never {@code null}
+     * @throws NullPointerException if {@code message} is {@code null}
      */
-    public boolean isRunning() {
-        return this == RUNNING || "RUNNING".equals(statusName);
+    public static Status failed(final String message) {
+        return new Status(Outcome.FAILED, Objects.requireNonNull(message, "message is null"), null);
     }
 
     /**
-     * Returns whether execution completed successfully.
+     * Creates a {@code FAILED} status carrying a throwable.
      *
-     * @return {@code true} when passed
+     * @param message the reason; must not be {@code null}
+     * @param throwable the cause; must not be {@code null}
+     * @return the status; never {@code null}
+     * @throws NullPointerException if any argument is {@code null}
+     */
+    public static Status failed(final String message, final Throwable throwable) {
+        return new Status(
+                Outcome.FAILED,
+                Objects.requireNonNull(message, "message is null"),
+                Objects.requireNonNull(throwable, "throwable is null"));
+    }
+
+    /**
+     * Returns the most severe status of the supplied statuses.
+     *
+     * <p>Empty input yields {@link #passed()}: a task with no recorded phases has nothing to fail. The message and
+     * throwable of the returned status are taken from the first status that has the winning outcome.
+     *
+     * @param statuses the statuses to aggregate; must not be {@code null} and must not contain {@code null}
+     * @return the most severe status; never {@code null}
+     * @throws NullPointerException if the collection or an element is {@code null}
+     */
+    public static Status mostSevere(final Collection<Status> statuses) {
+        Objects.requireNonNull(statuses, "statuses is null");
+        var result = Status.passed();
+        for (Status status : statuses) {
+            Objects.requireNonNull(status, "status is null");
+            if (status.outcome.severity() > result.outcome.severity()) {
+                result = status;
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Returns the outcome.
+     *
+     * @return the outcome; never {@code null}
+     */
+    public Outcome outcome() {
+        return outcome;
+    }
+
+    /**
+     * Returns whether the outcome succeeded.
+     *
+     * @return {@code true} for {@link Outcome#PASSED}
      */
     public boolean isPassed() {
-        return this == PASSED || "PASSED".equals(statusName);
+        return outcome == Outcome.PASSED;
     }
 
     /**
-     * Returns whether execution completed with a failure.
+     * Returns whether the outcome was skipped.
      *
-     * @return {@code true} when failed
-     */
-    public boolean isFailed() {
-        return this == FAILED || "FAILED".equals(statusName);
-    }
-
-    /**
-     * Returns whether execution was skipped.
-     *
-     * @return {@code true} when skipped
+     * @return {@code true} for {@link Outcome#SKIPPED}
      */
     public boolean isSkipped() {
-        return this == SKIPPED || "SKIPPED".equals(statusName);
+        return outcome == Outcome.SKIPPED;
     }
 
     /**
-     * Returns whether execution was aborted.
+     * Returns whether the outcome was an assumption abort.
      *
-     * @return {@code true} when aborted
+     * @return {@code true} for {@link Outcome#ABORTED}
      */
     public boolean isAborted() {
-        return this == ABORTED || "ABORTED".equals(statusName);
+        return outcome == Outcome.ABORTED;
     }
 
     /**
-     * Returns the optional message associated with this status.
+     * Returns whether the outcome was canceled.
      *
-     * @return the message, or empty when no message is available
+     * @return {@code true} for {@link Outcome#CANCELED}
+     */
+    public boolean isCanceled() {
+        return outcome == Outcome.CANCELED;
+    }
+
+    /**
+     * Returns whether the outcome failed.
+     *
+     * @return {@code true} for {@link Outcome#FAILED}
+     */
+    public boolean isFailed() {
+        return outcome == Outcome.FAILED;
+    }
+
+    /**
+     * Returns the reason, when one is available.
+     *
+     * @return the reason, or an empty optional
      */
     public Optional<String> message() {
         return Optional.ofNullable(message);
     }
 
     /**
-     * Returns the optional throwable associated with this status.
+     * Returns the throwable, when one is available.
      *
-     * @return the throwable, or empty when no throwable is available
+     * @return the throwable, or an empty optional
      */
     public Optional<Throwable> throwable() {
         return Optional.ofNullable(throwable);
     }
 
-    /**
-     * Computes the aggregate status from a list of child descriptors.
-     *
-     * <p>Severity ordering: {@code FAILED} &gt; {@code ABORTED} &gt; {@code RUNNING}/{@code PENDING} &gt;
-     * {@code SKIPPED} &gt; {@code PASSED}. Non-terminal child statuses (RUNNING or PENDING) cause the
-     * aggregate to be {@link #RUNNING}, indicating that execution is incomplete.
-     *
-     * @param descriptors the child descriptors; must not be {@code null}
-     * @return the aggregate status
-     */
-    public static Status aggregate(final List<Descriptor> descriptors) {
-        boolean hasFailed = false;
-        boolean hasAborted = false;
-        boolean hasNonTerminal = false;
-        boolean hasSkipped = false;
-        for (Descriptor descriptor : descriptors) {
-            if (descriptor.isFailed()) {
-                hasFailed = true;
-            }
-            if (descriptor.isAborted()) {
-                hasAborted = true;
-            }
-            if (!descriptor.isCompleted()) {
-                hasNonTerminal = true;
-            }
-            if (descriptor.isSkipped()) {
-                hasSkipped = true;
-            }
-        }
-        if (hasFailed) {
-            return FAILED;
-        }
-        if (hasAborted) {
-            return ABORTED;
-        }
-        if (hasNonTerminal) {
-            return RUNNING;
-        }
-        if (hasSkipped) {
-            return SKIPPED;
-        }
-        return PASSED;
-    }
-
-    /**
-     * Maps a throwable to the corresponding terminal status.
-     *
-     * <p>If the throwable is a framework wrapper, its cause is unwrapped first.
-     * Then {@link AbortedException}, {@link SkipException}, and {@link FailException}
-     * are mapped to their corresponding statuses. Unrecoverable errors are rethrown.
-     * {@link InterruptedException} restores the interrupt flag.
-     *
-     * @param throwable the throwable to map; must not be {@code null}
-     * @return the terminal status; never {@code null}
-     * @throws Error if the throwable is an unrecoverable error
-     */
-    public static Status fromThrowable(final Throwable throwable) {
-        Objects.requireNonNull(throwable, "throwable is null");
-        var t = throwable;
-        if (t instanceof UserCodeException userCodeException) {
-            t = userCodeException.getCause();
-            if (t == null) {
-                t = throwable;
-            }
-        }
-        UnrecoverableErrors.rethrowIfUnrecoverable(t);
-        if (t instanceof InterruptedException) {
-            Thread.currentThread().interrupt();
-        }
-        if (t instanceof AbortedException e) {
-            return aborted(e.getMessage(), e);
-        }
-        if (t instanceof SkipException e) {
-            return skipped(e.getMessage(), e);
-        }
-        if (t instanceof FailException e) {
-            return failed(e.getMessage(), e);
-        }
-        return failed(t.getMessage() != null ? t.getMessage() : "failed", t);
-    }
-
     @Override
     public String toString() {
-        return statusName;
+        return message == null ? outcome.name() : outcome.name() + " (" + message + ")";
     }
 
     @Override
@@ -350,13 +274,11 @@ public final class Status {
         if (!(obj instanceof Status other)) {
             return false;
         }
-        return statusName.equals(other.statusName)
-                && Objects.equals(message, other.message)
-                && Objects.equals(throwable, other.throwable);
+        return outcome == other.outcome && Objects.equals(message, other.message);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(statusName, message, throwable);
+        return Objects.hash(outcome, message);
     }
 }

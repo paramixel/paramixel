@@ -17,77 +17,167 @@
 package org.paramixel.api;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
-import org.paramixel.api.action.Action;
 
 /**
- * Represents the outcome of a Paramixel run, providing access to the root descriptor
- * and effective aggregate state derived from the descriptor tree and configuration.
+ * The immutable outcome of one Paramixel run.
  *
- * <p>The effective outcome is the most-severe outcome found across the descriptor tree,
- * with configuration-based promotion rules applied:
- * <ul>
- *   <li>skipped is promoted to failed when {@link Configuration#FAILURE_ON_SKIP} is {@code true}</li>
- *   <li>aborted is promoted to failed when {@link Configuration#FAILURE_ON_ABORT} is {@code true} (the default)</li>
- *   <li>when no descriptor was discovered, the effective outcome is failed when
- *       {@link Configuration#FAIL_IF_NO_TESTS} is {@code true}, otherwise skipped</li>
- * </ul>
+ * <p>{@link #status()} is the semantic aggregate status of the run and is never rewritten to reflect exit-code policy.
+ * {@link #exitCode()} applies the configured mapping ({@code failureOnSkip}, {@code failureOnAbort},
+ * {@code failIfNoTests}) and accounts for infrastructure failures such as incomplete listener reporting. It is the
+ * single authority for a process exit code.
  *
- * <p>Severity ordering for tree aggregation: failed &gt; aborted &gt; pending/running &gt; skipped &gt; passed.
+ * <p>{@link #isQuiescent()} is the honesty flag for timeouts. It is {@code true} for a normally settled run, where no
+ * framework worker, permit, or finalizer remains active. It is {@code false} when a hook ignored cooperative
+ * cancellation past the shutdown grace period: user work may still be running, finalizers were deliberately withheld
+ * to avoid touching resources that the stuck hook is still mutating, and permits may still be held. A non-quiescent
+ * run never reports clean finalization, and its exit code is non-zero. Task quiescence is independent of listener
+ * delivery: a stalled reporting callback can outlive a quiescent task run.
  *
- * @see Runner#run(Action)
+ * <p>This type is read-only; the framework supplies the only implementation.
  */
 public interface Result {
 
     /**
-     * Returns whether the effective run outcome completed successfully.
+     * Returns the stable run identifier.
      *
-     * @return {@code true} when the effective outcome is passed
+     * @return the identifier; never {@code null}
      */
-    boolean isPassed();
+    String runId();
 
     /**
-     * Returns whether the effective run outcome is failed.
+     * Returns the semantic aggregate status.
      *
-     * @return {@code true} when the effective outcome is failed
+     * @return the status; never {@code null}
      */
-    boolean isFailed();
+    Status status();
 
     /**
-     * Returns whether the effective run outcome is skipped.
+     * Returns the process exit code implied by this result and the effective configuration.
      *
-     * @return {@code true} when the effective outcome is skipped
+     * @return zero for a clean pass, non-zero otherwise
      */
-    boolean isSkipped();
+    int exitCode();
 
     /**
-     * Returns whether the effective run outcome is aborted.
+     * Returns whether the run settled completely.
      *
-     * @return {@code true} when the effective outcome is aborted
+     * @return {@code true} when no task worker, permit, finalizer, or hook remains active
      */
-    boolean isAborted();
+    boolean isQuiescent();
 
     /**
-     * Returns the earliest start instant found in the descriptor tree.
+     * Returns when the run started.
      *
-     * @return the earliest descriptor start instant, or empty when no descriptor has started
+     * @return the start instant, or an empty optional
      */
     Optional<Instant> startedAt();
 
     /**
-     * Returns the latest completion instant found in the descriptor tree.
+     * Returns when the run completed.
      *
-     * @return the latest descriptor completion instant, or empty when no descriptor has completed
+     * @return the completion instant, or an empty optional
      */
     Optional<Instant> completedAt();
 
     /**
-     * Returns the root descriptor of the executed action tree.
+     * Returns the root result node.
      *
-     * <p>When no action was discovered or execution failed before descriptor creation,
-     * the returned optional is empty.
-     *
-     * @return the root descriptor, or empty when no descriptor was discovered
+     * @return the root, or an empty optional when nothing was executed
      */
-    Optional<Descriptor> descriptor();
+    Optional<TaskResult> root();
+
+    /**
+     * Returns run-level failures: infrastructure defects and listener failures that are not attributable to one test.
+     *
+     * @return the immutable failures; never {@code null}
+     */
+    List<Failure> failures();
+
+    /**
+     * Returns run-level diagnostics, including warnings and infrastructure notes, in delivery order.
+     *
+     * @return the immutable diagnostics; never {@code null}
+     */
+    List<Diagnostic> diagnostics();
+
+    /**
+     * Returns a redacted summary of the effective configuration.
+     *
+     * @return the immutable summary; never {@code null}
+     */
+    Map<String, String> configurationSummary();
+
+    /**
+     * Returns the single run shuffle seed.
+     *
+     * <p>The seed comes from {@link Runner.Builder#shuffle(long)} or is generated randomly; it reproduces the same
+     * order for every shuffled task in the run.
+     *
+     * @return the seed, or an empty optional when no seed is recorded
+     */
+    Optional<Long> shuffleSeed();
+
+    /**
+     * Returns the number of executed task occurrences, excluding attempt nodes.
+     *
+     * @return the occurrence count
+     */
+    int occurrenceCount();
+
+    /**
+     * Returns the number of attempt or iteration nodes.
+     *
+     * @return the attempt count
+     */
+    int attemptCount();
+
+    /**
+     * Returns the number of passed task occurrences.
+     *
+     * <p>Counters include container occurrences: a task whose children all pass is itself passed. The status counters
+     * therefore sum to {@link #occurrenceCount()} for a terminal run. Counters count each logical occurrence once, so a
+     * successful retry contributes one passed occurrence and {@link #attemptCount()} increments, while the failed inner
+     * steps of an earlier attempt remain visible only as {@code ATTEMPT} nodes in the result tree.
+     *
+     * @return the passed count
+     */
+    int passedCount();
+
+    /**
+     * Returns the number of failed task occurrences.
+     *
+     * @return the failed count
+     */
+    int failedCount();
+
+    /**
+     * Returns the number of skipped task occurrences.
+     *
+     * @return the skipped count
+     */
+    int skippedCount();
+
+    /**
+     * Returns the number of aborted task occurrences.
+     *
+     * @return the aborted count
+     */
+    int abortedCount();
+
+    /**
+     * Returns the number of canceled task occurrences.
+     *
+     * @return the canceled count
+     */
+    int canceledCount();
+
+    /**
+     * Returns the number of task occurrences whose timeout expired.
+     *
+     * @return the timeout count
+     */
+    int timedOutCount();
 }

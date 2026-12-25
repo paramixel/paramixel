@@ -1,41 +1,54 @@
 ---
 title: Data-Driven Testing
-description: Build action trees from collections and streams.
+description: Typed matrices without casts or repeated class tokens.
 ---
 
 # Data-Driven Testing
 
-Use `Each.sequential()` and `Each.parallel()` to build action subtrees from `Iterable` or `Stream` inputs.
+A matrix is a loop over the items while the definition is authored. Each item produces its own builder, bindings, and
+hooks, so every item can hold a different fixture type with no casts and no repeated class token.
 
 ```java
-import java.util.List;
-import org.paramixel.api.action.Each;
-import static org.paramixel.api.action.Sequential.sequential;
-import static org.paramixel.api.action.Step.step;
+private static final Key<Environment> ENVIRONMENT = Key.of("environment", Environment.class);
 
-var users = List.of("ada", "grace", "linus");
-
-Action spec = Each.sequential("user checks", users,
-        user -> sequential("check " + user)
-                .child(step("load", ctx -> loadUser(user)))
-                .child(step("verify", ctx -> verifyUser(user)))
-                .build())
-        .build();
+final var root = Parallel.builder("Environments").pool(Pool.named("environments"));
+for (final var environment : environments) {
+    root.step(Sequential.builder(environment.name())
+            .bind(ENVIRONMENT, environment)
+            .before("start", MySuite::start)
+            .step("verify", MySuite::verify)
+            .after("stop", MySuite::stop));
+}
+Parallel definition = root.build();
 ```
 
-Use `Each.sequential` when order matters. Use `Each.parallel` when cases are independent and safe to run concurrently:
+## Rules
+
+- Iteration order is preserved; a set or map with nondeterministic iteration order is the caller's choice and is not
+  presented as stable.
+- The loop runs while the definition is authored. It may capture application objects, but must not run test hooks,
+  create fixtures, or acquire runtime resources: those belong in the branch's `before` task.
+- `step(TaskSource)` snapshots the task immediately, so a branch helper can be built and then passed in.
+- Heterogeneous branches are allowed: one item may bind `A` and another bind `B`, with no casts.
+
+## Shuffling
 
 ```java
-import org.paramixel.api.action.Each;
-import static org.paramixel.api.action.Sequential.sequential;
-import static org.paramixel.api.action.Step.step;
-
-Action parallelSpec = Each.parallel("browser matrix", browsers,
-        browser -> sequential("check " + browser)
-                .child(step("run", ctx -> runBrowserScenario(browser)))
-                .build())
-        .parallelism(3)
-        .build();
+final var matrix = Parallel.builder("Matrix").pool(Pool.named("environments")).shuffle();
+for (final var environment : environments) {
+    matrix.step(Sequential.builder(environment.name())
+            .bind(ENVIRONMENT, environment)
+            .step("verify", MySuite::verify));
+}
+Parallel definition = matrix.build();
 ```
 
-Keep data immutable or isolated per child when using parallel execution.
+`shuffle()` opts the task's direct children into shuffling. There is no per-task seed: the single seed comes from
+`Runner.Builder.shuffle(long)` or is generated for the run and reported in `Result.shuffleSeed()`. Shuffling reorders
+admission for the task's direct children, and the resolved order is recorded on the node's `TaskResult`
+(`executionOrder()`). The same definition plus run seed always yields the same order.
+
+## Sharing state
+
+Each branch owns its own context scope, and a value bound on a branch is visible only inside that branch. Cross-branch
+mutable state in a static field is shared and unsynchronized; if branches run in parallel, guard it or use `isolated`.
