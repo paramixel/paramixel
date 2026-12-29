@@ -1,68 +1,104 @@
 ---
 title: Quick Reference
-description: Common APIs, annotations, and configuration keys.
+description: The 7.0 authoring and execution surface on one page.
 ---
 
 # Quick Reference
 
-## Minimal factory
+## Imports
 
 ```java
-import org.paramixel.api.Paramixel;
-import org.paramixel.api.action.Action;
-import static org.paramixel.api.action.Sequential.sequential;
-import static org.paramixel.api.action.Step.step;
+import org.paramixel.api.*;
+import org.paramixel.api.exception.*;
+import org.paramixel.api.selector.*;
+import org.paramixel.api.support.*;
+```
 
-@Paramixel.Factory
-public static Action smoke() {
-    return sequential("smoke")
-            .child(step("step", ctx -> doWork()))
-            .build();
+## Authoring
+
+```java
+private static final Key<Environment> ENVIRONMENT = Key.of("environment", Environment.class);
+
+final var root = Parallel.builder("Matrix").pool(Pool.named("environments"));
+for (final var env : environments) {
+    root.step(Sequential.builder(env.name())
+            .bind(ENVIRONMENT, env)
+            .before("start", MySuite::start)
+            .step(Sequential.builder("checks")
+                    .step("health", MySuite::health)
+                    .step("metrics", MySuite::metrics))
+            .after("stop", MySuite::stop));
+}
+Parallel definition = root.build();
+
+private static void health(final Context context) {
+    context.require(ENVIRONMENT).checkHealth();
 }
 ```
 
-## Using named builders
+| Call | Meaning |
+| --- | --- |
+| `Sequential.builder(name)` | Sequential node; dependent by default, add `.independent()` for all-run continuation |
+| `Parallel.builder(name)` | Parallel node; add `.pool(Pool.named("p"))` for a shared named budget or `.parallelism(n)` for an anonymous pool |
+| `.repeat(RepeatPolicy…)` | Bounded repetition setting on any task: `RepeatPolicy.times(n)` or builder with `maxIterations`, `until`, `backoff` |
+| `.bind(Key, value)` / `.bind(Binder)` | Plan parameter: a value that already exists at build time |
+| `.before(name, hook)` / `.before(TaskSource)` | One setup slot; compose several phases with a sequential subtree |
+| `.after(name, hook)` / `.after(TaskSource)` | One cleanup slot; runs once the node has started, whatever failed; may be declared any time |
+| `.step(name, hook)` | Leaf child task whose hook is a `Hook` method reference or lambda |
+| `.step(TaskSource)` | Child subtree, snapshotted immediately |
+| `.independent()` | Sequential failure continuation; dependent is the default, and parallel has neither |
+| `.onlyIf(Condition)` | Runtime condition; the method reference takes `Context` and returns `boolean` |
+| `.retry(RetryPolicy…)` | Bounded re-attempt; `retryOn` takes `Outcome` |
+| `.timeout(Duration)` | Cooperative deadline |
+| `.isolated("lock")` | Exclusive logical lock |
+| `.shuffle()` / `.tags(…)` | Ordering using the run seed and metadata |
+| `.build()` | Immutable snapshot of the concrete node type |
 
-For shorter action tree definitions, use the named builder factories:
+Settings, `before`, and `bind` must be declared before the first `step(...)`. Each of them may be called at most once
+per builder.
+
+## Running
 
 ```java
-import static org.paramixel.api.action.Sequential.sequential;
-import static org.paramixel.api.action.Step.step;
-
-@Paramixel.Factory
-public static Action smoke() {
-    return sequential("smoke")
-        .child(step("arrange", ctx -> arrange()))
-        .child(step("act", ctx -> act()))
-        .child(step("assert", ctx -> assertResult()))
-        .build();
+final var configuration = Configuration.defaultConfiguration();
+final int exitCode;
+try (Runner runner = Runner.builder()
+        .configuration(configuration)
+        .pool(Pool.named("environments"), 3)
+        .listener(Listener.defaultListener(configuration))
+        .build()) {
+    exitCode = runner.run(definition).exitCode();
 }
+System.exit(exitCode);
 ```
 
-See [Named Builders](../api/named-builders) for the full method reference.
+`Runner.run(TaskSource)` accepts a built `Task` or a builder. `Runner.run(Selector)` and `Runner.run()` discover
+factories.
 
+## Outcomes and statuses
 
-## Annotations
+`Outcome` values: `PASSED`, `SKIPPED`, `ABORTED`, `CANCELED`, `FAILED`; severity
+`FAILED > CANCELED > ABORTED > SKIPPED > PASSED`. `Status` wraps an `Outcome` with an optional message and throwable.
 
-| Annotation | Target | Purpose |
-| --- | --- | --- |
-| `@Paramixel.Factory` | method | Marks a public static factory returning `Action`, `Builder`, or `null`. |
-| `@Paramixel.BeforeAll` | method | Marks a public static runner-level hook that executes once before discovered test actions. |
-| `@Paramixel.AfterAll` | method | Marks a public static runner-level hook that executes once after discovered test actions. |
-| `@Paramixel.Disabled` | method | Excludes a factory or hook from discovery. |
-| `@Paramixel.Tag` | method | Repeatable tag used by selectors and regex filters. |
-| `@Paramixel.Priority` | class | Orders discovered classes before root action construction. |
-| `@Paramixel.Id` | method | Identifies methods for `AnnotationResolver`. |
+## Signals
 
-Use `@Paramixel.BeforeAll` and `@Paramixel.AfterAll` for runner-wide lifecycle around all discovered factory actions. Use `Scope` for setup and teardown that belongs to one test or action tree.
+```java
+throw FailException.fail("assertion");
+throw SkipException.skip("not applicable");
+throw AbortException.abort("precondition");
+```
 
 ## Configuration
 
-See [Configuration API](../api/configuration) for the complete list of supported configuration keys with defaults and descriptions.
+| Key | Default |
+| --- | --- |
+| `paramixel.parallelism` | processors |
+| `paramixel.parallelism.<pool>` | `paramixel.parallelism` |
+| `paramixel.workers` | processors |
+| `paramixel.shutdown.graceMillis` | `10000` |
+| `paramixel.failureOnSkip` / `failureOnAbort` | `true` |
+| `paramixel.failIfNoTests` | `true` |
+| `paramixel.failFast` | `false` |
 
-## Maven
-
-```bash
-mvn paramixel:test
-mvn test -Dparamixel.match.tag.regex=smoke
-```
+The remaining keys — `paramixel.ansi`, `paramixel.report.file`, `paramixel.match.*`, and `paramixel.listener.*` — are
+listed in [Properties](../configuration/properties).

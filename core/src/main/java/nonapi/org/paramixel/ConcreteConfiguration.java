@@ -20,7 +20,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Function;
 import org.paramixel.api.Configuration;
 import org.paramixel.api.exception.ConfigurationException;
 
@@ -58,7 +57,7 @@ public final class ConcreteConfiguration implements Configuration {
         if (value == null) {
             return Optional.empty();
         }
-        return Optional.of(Configuration.parseBoolean(value));
+        return Optional.of(ConfigurationSupport.parseBoolean(value));
     }
 
     @Override
@@ -92,57 +91,12 @@ public final class ConcreteConfiguration implements Configuration {
     }
 
     @Override
-    public Optional<Float> getFloat(final String key) {
-        Objects.requireNonNull(key, "key is null");
-        var value = properties.get(key);
-        if (value == null) {
-            return Optional.empty();
-        }
-        try {
-            return Optional.of(Float.parseFloat(value.strip()));
-        } catch (NumberFormatException e) {
-            throw new ConfigurationException(
-                    "Invalid configuration for '" + key + "': expected float but was '" + value + "'", e);
-        }
-    }
-
-    @Override
-    public Optional<Double> getDouble(final String key) {
-        Objects.requireNonNull(key, "key is null");
-        var value = properties.get(key);
-        if (value == null) {
-            return Optional.empty();
-        }
-        try {
-            return Optional.of(Double.parseDouble(value.strip()));
-        } catch (NumberFormatException e) {
-            throw new ConfigurationException(
-                    "Invalid configuration for '" + key + "': expected double but was '" + value + "'", e);
-        }
-    }
-
-    @Override
-    public <T> Optional<T> get(final String key, final Function<String, T> transformer) {
-        Objects.requireNonNull(key, "key is null");
-        Objects.requireNonNull(transformer, "transformer is null");
-        var value = properties.get(key);
-        if (value == null) {
-            return Optional.empty();
-        }
-        try {
-            return Optional.of(transformer.apply(value));
-        } catch (Exception e) {
-            throw new ConfigurationException("Invalid configuration for '" + key + "': " + e.getMessage(), e);
-        }
-    }
-
-    @Override
     public Set<String> keySet() {
         return properties.keySet();
     }
 
     /**
-     * Returns the underlying property map for internal use by Resolver and ActionResolver.
+     * Returns the underlying property map for internal use by discovery and reporting.
      *
      * <p>This method exists solely to bridge the transition period where internal components
      * still accept {@code Map<String, String>}. It is not part of the public API.

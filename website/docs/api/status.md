@@ -1,34 +1,48 @@
 ---
 title: Status
-description: Execution statuses in Paramixel.
+description: The outcome enum, the immutable status value, severity ordering, and reasons.
 ---
 
 # Status
 
-`Status` is a value object representing an action or aggregate outcome.
-
-## Values
-
-- `Status.PENDING`
-- `Status.RUNNING`
-- `Status.PASSED`
-- `Status.FAILED`
-- `Status.SKIPPED`
-- `Status.ABORTED`
-
-## Factories
-
 ```java
-Status.failed("message");
-Status.failed("message", throwable);
-Status.skipped("message");
-Status.aborted("message");
+Status status = Status.failed("assertion failed", cause);
+status.outcome();     // Outcome.FAILED
+status.isFailed();    // true
+status.message();     // Optional[assertion failed]
+status.throwable();   // Optional[cause]
 ```
 
-## Predicates
+`Status` is a final immutable class wrapping an `Outcome` plus an optional message and throwable. `Outcome` is the
+closed enum used for aggregation, retry triggers, and result counters:
 
-Use `isPending()`, `isRunning()`, `isPassed()`, `isFailed()`, `isSkipped()`, and `isAborted()`.
+| `Outcome` | Terminal | Meaning |
+| --- | --- | --- |
+| `PASSED` | yes | Every required phase succeeded |
+| `SKIPPED` | yes | Condition false, dependency unsatisfied, selection, or stop policy |
+| `ABORTED` | yes | Assumption or precondition abort |
+| `CANCELED` | yes | Run cancellation, shutdown, or a descendant canceled by a timeout |
+| `FAILED` | yes | Operation, runtime validation, timeout, or finalizer failed |
 
-## Aggregation
+In-flight progress is described by `TaskPhase` events, not by a status kind. `Status` has factory methods `passed()`,
+`failed(...)`, `skipped(...)`, `aborted(...)`, and `canceled(...)`, each taking an optional message and cause where it
+makes sense, plus predicate accessors `isPassed()`, `isFailed()`, `isSkipped()`, `isAborted()`, and `isCanceled()`.
 
-`Status.aggregate(List<Descriptor>)` computes aggregate tree status. Failures dominate normal success; skipped and aborted outcomes are represented explicitly and can be promoted to failing exit codes with configuration.
+`ABORTED` and `CANCELED` are intentionally distinct: an assumption failure is a test verdict, while cancellation means
+the task never produced one.
+
+## Severity
+
+`Status.mostSevere(collection)` and `Outcome.mostSevere(collection)` implement
+`FAILED > CANCELED > ABORTED > SKIPPED > PASSED`. An empty collection aggregates to `PASSED`.
+
+## Exceptions and statuses
+
+| Thrown | Recorded as |
+| --- | --- |
+| Any checked exception, `RuntimeException`, assertion failure | `FAILED` |
+| `AbortException.abort(...)` | `ABORTED` |
+| `SkipException.skip(...)` | `SKIPPED` |
+| `FailException.fail(...)` | `FAILED` |
+| Cancellation-driven interruption | `CANCELED` |
+| Timeout expiry | `FAILED` with an explicit timeout reason |

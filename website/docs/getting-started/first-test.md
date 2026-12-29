@@ -1,34 +1,43 @@
 ---
-title: "Quick Start: Your First Execution Tree"
-description: Write and run a minimal Paramixel execution tree.
+title: "Quick Start: Your First Definition"
+description: Write and run a minimal Paramixel task definition.
 ---
 
-# Quick Start: Your First Execution Tree
+# Quick Start: Your First Definition
 
-Create a class with a public static factory method annotated with `@Paramixel.Factory`. The method returns an `Action`, a `Builder`, or `null`. Returning `null` means the factory is represented as a skipped action outcome.
+Create a class with a public static factory method annotated with `@Paramixel.TaskFactory`. The method returns a `Task`,
+any builder, or `null`. Returning `null` is an explicit skip with a recorded warning.
 
 ```java
 package com.example;
 
+import static org.paramixel.api.exception.FailException.fail;
+
+import org.paramixel.api.Context;
 import org.paramixel.api.Paramixel;
-import org.paramixel.api.action.Action;
-import static org.paramixel.api.action.Assert.assertTrue;
-import static org.paramixel.api.action.Sequential.sequential;
-import static org.paramixel.api.action.Step.step;
+import org.paramixel.api.Sequential;
+import org.paramixel.api.Task;
 
 public final class LoginSmokeTest {
-    @Paramixel.Factory
-    public static Action test() {
-        return sequential("login smoke")
-                .child(step("open login page", ctx -> openLoginPage()))
-                .child(step("submit credentials", ctx -> submitCredentials()))
-                .child(assertTrue("user is signed in", LoginSmokeTest::isSignedIn))
+
+    @Paramixel.TaskFactory
+    public static Task factory() {
+        return Sequential.builder("login smoke")
+                .step("openLoginPage", LoginSmokeTest::openLoginPage)
+                .step("submitCredentials", LoginSmokeTest::submitCredentials)
+                .step("assertSignedIn", LoginSmokeTest::assertSignedIn)
                 .build();
     }
 
-    private static void openLoginPage() {}
+    private static void openLoginPage(final Context context) {}
 
-    private static void submitCredentials() {}
+    private static void submitCredentials(final Context context) {}
+
+    private static void assertSignedIn(final Context context) {
+        if (!isSignedIn()) {
+            throw fail("user is not signed in");
+        }
+    }
 
     private static boolean isSignedIn() {
         return true;
@@ -36,67 +45,62 @@ public final class LoginSmokeTest {
 }
 ```
 
-This factory builds this execution tree:
+## Run it
 
-```text
-LoginSmokeTest
-└── login smoke
-    ├── open login page
-    ├── submit credentials
-    └── user is signed in
-```
-
-Paramixel executes the tree and returns a result tree with the same shape.
-
-Run with Maven:
+This assumes the Maven plugin is configured as shown in [Installation](../getting-started/installation).
 
 ```bash
 mvn test
 ```
 
-Or invoke the plugin goal directly:
+The Maven plugin discovers the factory, builds and validates the definition, then executes it. The run fails the build
+if the result's exit code is non-zero.
 
-```bash
-mvn paramixel:test
-```
-
-## Programmatic run
+## Run it programmatically
 
 ```java
-import org.paramixel.api.Runner;
-
-var result = Runner.defaultRunner().run(LoginSmokeTest.test());
-if (result.isFailed()) {
-    throw new AssertionError("Paramixel run failed");
+try (Runner runner = Runner.builder().build()) {
+    Result result = runner.run(LoginSmokeTest.factory());
+    System.out.println(result.status() + " exit=" + result.exitCode());
 }
 ```
 
-The returned `Result` exposes the root `Descriptor` and effective aggregate status.
+`Runner.run(TaskSource)` performs no discovery and runs no `@BeforeRun`/`@AfterRun` hooks: the supplied definition —
+a built `Task` or a builder — is the whole run.
 
-## Using named builders
-
-The same test can be written with static imports from each action class:
+## Add a fixture
 
 ```java
-import static org.paramixel.api.action.Sequential.sequential;
-import static org.paramixel.api.action.Assert.assertTrue;
-import static org.paramixel.api.action.Step.step;
+private static final Key<Browser> BROWSER = Key.of("browser", Browser.class);
 
-@Paramixel.Factory
-public static Action test() {
-    return sequential("login smoke")
-        .child(step("open login page", ctx -> openLoginPage()))
-        .child(step("submit credentials", ctx -> submitCredentials()))
-        .child(assertTrue("user is signed in", LoginSmokeTest::isSignedIn))
-        .build();
+@Paramixel.TaskFactory
+public static Task factory() {
+    return Sequential.builder("browser")
+            .before("launch", LoginSmokeTest::launch)
+            .step("openLoginPage", LoginSmokeTest::openLoginPage)
+            .step("submitCredentials", LoginSmokeTest::submitCredentials)
+            .after("close", LoginSmokeTest::close)
+            .build();
+}
+
+private static void launch(final Context context) {
+    context.put(BROWSER, Browser.launch());
+}
+
+private static void openLoginPage(final Context context) {
+    context.require(BROWSER).openLoginPage();
+}
+
+private static void close(final Context context) {
+    context.find(BROWSER).ifPresent(Browser::close);
 }
 ```
 
-For the full method reference, see [Named Builders](../api/named-builders).
+The fixture is a plain object stored in the context scope under a typed key. `find` in the `after` task means a failed
+launch cannot mask the original failure, and the framework never closes anything itself.
 
+## Next
 
-## Next steps
-
-- [When to Use Paramixel](when-to-use)
-- [Core Concepts](../core-concepts)
-- [Test Shapes](../test-shapes)
+- [Tasks](../core-concepts/tasks) — the definition model.
+- [Lifecycle and scope](../core-concepts/elements) — phases and finalization.
+- [Quick reference](../guides/quick-reference) — the full authoring surface.

@@ -19,7 +19,8 @@ mvn test \
 ## Recommendations
 
 - Set `paramixel.failIfNoTests=true` so discovery regressions fail the build.
-- Set `paramixel.failFast=true` to stop the build early on first failure rather than running every test.
+- Set `paramixel.failFast=true` to stop admitting further discovered factories after one fails. Factories already
+  running finish, and the ones not admitted are reported as `SKIPPED`.
 - Generate a report file in `target/` or the CI artifact directory.
 - Use `paramixel.match.tag.regex` for smoke or critical subsets.
 - Keep parallel tests isolated; do not share mutable fixtures across parallel children.

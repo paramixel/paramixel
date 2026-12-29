@@ -1,142 +1,183 @@
 ---
-title: Builder
-description: Mutable builders that produce immutable Action snapshots.
+title: TaskBuilder
+description: The typed authoring surface for binds, hooks, children, and policies.
 ---
 
-# Builder
-
-`Builder` is a sealed interface for constructing immutable `Action` instances.
+# TaskBuilder
 
 ```java
-public sealed interface Builder
-        permits Conditional.Builder,
-                Instance.Builder,
-                Isolated.Builder,
-                Loop.Builder,
-                Parallel.Builder,
-                Repeat.Builder,
-                Scope.Builder,
-                Sequence.Builder, // Deprecated since 6.2 — use Sequential.Builder instead
-                Sequential.Builder,
-                Static.Builder, // Deprecated since 6.2 — use Scope.Builder instead
-                Timeout.Builder,
-                Until.Builder {
+public abstract class TaskBuilder<S extends TaskBuilder<S>> implements TaskSource {
+    public <T> S bind(Key<T> key, T value);
+    public S bind(Binder binder);
 
-    Action build();
+    public S before(String name, Hook hook);
+    public S before(TaskSource task);
+    public S after(String name, Hook hook);
+    public S after(TaskSource task);
+
+    public S step(String name, Hook hook);
+    public S step(TaskSource task);
+
+    public S onlyIf(Condition condition);
+    public S tags(String... tags);
+    public S shuffle();
+    public S timeout(Duration timeout);
+    public S retry(RetryPolicy policy);
+    public S repeat(RepeatPolicy policy);
+    public S isolated(String lockName);
+
+    public abstract Task build();
+    @Override public final Task toTask() { return build(); }
+}
+
+public final class SequentialBuilder extends TaskBuilder<SequentialBuilder> {
+    public SequentialBuilder independent();
+    @Override public Sequential build();
+}
+
+public final class ParallelBuilder extends TaskBuilder<ParallelBuilder> {
+    public ParallelBuilder pool(Pool pool);
+    public ParallelBuilder parallelism(int parallelism);
+    @Override public Parallel build();
 }
 ```
 
-## Design
+Hooks, conditions, and repeat predicates are functional interfaces in the same package:
 
-Each `Action` subtype that requires configuration exposes a corresponding `Builder` nested class. Callers configure the builder, then call `build()` to produce an immutable action snapshot. Builders are reusable — `build()` may be called multiple times.
+| Interface | Signature | Used by |
+| --- | --- | --- |
+| `Hook` | `void run(Context context) throws Throwable` | `step`, `before`, `after` |
+| `Condition` | `boolean test(Context context) throws Throwable` | `onlyIf` |
+| `RepeatCondition` | `boolean test(Context context, Status status) throws Throwable` | `RepeatPolicy.Builder.until` |
 
-## Builder subtypes
+Pass a method reference (`MyTest::check`) or a lambda (`context -> ...`); both are ordinary Java with no reflective
+lookup. Method references are recommended because they are findable by name and checked at compile time.
 
-| Builder | Produces | Description |
-|---------|----------|-------------|
-| `Sequential.Builder` | `Sequential` | Sequential execution; `.child(action)` adds children, `.dependent()`/`.independent()` controls failure propagation. |
-| `Sequence.Builder` | `Sequence` | Sequential execution; same as `Sequential.Builder`. _(Deprecated since 6.2 — use `Sequential.Builder` instead.)_ |
-| `Parallel.Builder` | `Parallel` | Concurrent execution; `.parallelism(int)` controls in-flight count. |
-| `Scope.Builder` | `Scope` | Before-body-after with lifecycle guarantee. |
-| `Static.Builder` | `Static` | Before-body-after without fixture instance. _(Deprecated since 6.2 — use `Scope.Builder` instead.)_ |
-| `Instance.Builder` | `Instance` | Fixture instance lifecycle; `.body(action)` sets the body. |
-| `Isolated.Builder` | `Isolated` | Named-lock execution; `.body(action)` sets the protected child. |
-| `Repeat.Builder` | `Repeat` | Executes child action N times. _(Deprecated since 6.2 — use `Loop.Builder` instead.)_ |
-| `Loop.Builder` | `Loop` | Executes child action up to `maxIterations` times; `.until(Predicate)` optional, `.delay(...)` optional. `maxIterations` is required. |
-| `Timeout.Builder` | `Timeout` | Executes child action with wall-clock deadline. |
-| `Conditional.Builder` | `Conditional` | Evaluates a runtime predicate and gates body execution. |
-| `Until.Builder` | `Until` | Executes child repeatedly until predicate satisfied, body passes, or iterations exhausted; `.until(Predicate)` optional, rejects `null`. Without `.until()`, the loop stops when the body passes and reports `PASSED`. _(Deprecated since 6.2 — use `Loop.Builder` instead.)_ |
+## The node grammar
 
+Every node is built in this order:
 
-## Named builder entry points
-For common configurations that need quick action tree definitions, each composite action
-provides a static method named after the action (e.g.,
-`Scope.scope(name)`, `Parallel.parallel(name)`) that returns its `Builder`.
-Import these statically as a shorthand. See [Named Builders](named-builders).
-
-Terminal actions `Step` and `Delay` provide named factory methods
-(`step(name, consumer)`, `delay(name, ms)`, `delayRandom(name, min, max)`) that
-return the action directly, also suitable for static imports.
-## Usage
-
-```java
-import static org.paramixel.api.action.Sequential.sequential;
-import static org.paramixel.api.action.Step.step;
-
-Action action = sequential("flow")
-        .child(step("step one", ctx -> stepOne()))
-        .child(step("step two", ctx -> stepTwo()))
-        .build();
-
-var result = Runner.defaultRunner().run(action);
+```
+bind* / settings / before  →  step*  →  after
 ```
 
-Each action factory method returns a `Builder`:
+`bind`, `before`, and every setting except `after` must be called before the first `step(...)`; `after` may be called
+at any time. At execution a node runs its condition (when declared), seeds its bindings, runs its `before` task, runs
+its children (or its own hook for a leaf), and finally runs its `after` task. A node with no hook, children, `before`,
+`after`, or `onlyIf` is a no-op and the compiler reports an `EMPTY_TASK` warning.
 
 ```java
-import static org.paramixel.api.action.Scope.scope;
-import static org.paramixel.api.action.Instance.instance;
-import static org.paramixel.api.action.Step.step;
-
-Action scoped = scope("browser test")
-        .before(step("start", ctx -> start()))
-        .body(step("test", ctx -> test()))
-        .after(step("stop", ctx -> stop()))
-        .build();
-
-Action fixture = instance("user test", UserFixture::new)
-        .body(step("verify", Context.withInstance(UserFixture.class, f -> f.verify())))
-        .build();
+Sequential.builder("ScenarioTest")
+        .bind(ENVIRONMENT, environment)
+        .before("start", ScenarioTest::start)
+        .step(Sequential.builder("checks").step("health", ScenarioTest::health))
+        .after("stop", ScenarioTest::stop);
 ```
 
-`Sequential.Builder` supports dependent/independent failure propagation:
+## Composing several setup or cleanup phases
+
+Each slot holds one `TaskSource`, so several phases are composed into a subtree rather than repeated:
 
 ```java
-import static org.paramixel.api.action.Sequential.sequential;
+// two setup phases, in order
+.before(Sequential.builder("setup")
+        .step("start-db", MySuite::startDatabase)
+        .step("start-app", MySuite::startApplication))
 
-var dependent = sequential("flow")
-        .dependent()
-        .child(failingStep)
-        .child(skippedStep)
-        .build();
-
-var independent = sequential("flow")
+// two cleanup phases, keeping reverse order and run-all behavior
+.after(Sequential.builder("cleanup")
         .independent()
-        .child(failingStep)
-        .child(stillRunsStep)
-        .build();
+        .step("stop-app", MySuite::stopApplication)
+        .step("stop-db", MySuite::stopDatabase))
 ```
 
-## Shuffled execution
+A `Sequential` cleanup subtree is dependent by default, so a failing cleanup step skips the later ones;
+`independent()` is how a cleanup that must always finish declares itself.
 
-Both `Sequential.Builder` and `Parallel.Builder` support randomizing child execution order with `.shuffle()`:
+## Bound values versus runtime state
+
+`bind` and `put` are deliberately different:
+
+| | `bind(key, value)` | `put(key, value)` |
+| --- | --- | --- |
+| When the value exists | Before the plan is built | While the test runs |
+| Where it is declared | On the node, visible to its subtree | In the scope of the occurrence that writes it |
+| Reported | Yes, as a plan parameter | Never |
+| Accepts a lambda or supplier | No; and a `Binder` runs immediately | Not applicable: the value is passed in already created |
+
+A value that only exists while the test runs — a started container, a client, a temporary directory — is created in the
+`before` slot and stored with `put`:
 
 ```java
-import static org.paramixel.api.action.Sequential.sequential;
-import static org.paramixel.api.action.Step.step;
+private static final Key<Environment> ENVIRONMENT = Key.of("environment", Environment.class);
+private static final Key<Client> CLIENT = Key.of("client", Client.class);
 
-var seq = sequential("checkout")
-        .shuffle()
-        .child(step("add to cart", ctx -> addToCart()))
-        .child(step("checkout", ctx -> checkout()))
-        .child(step("verify", ctx -> verify()))
-        .build();
+Sequential.builder("scenario")
+        .bind(ENVIRONMENT, environment)
+        .before("set-up", MyTest::setUp)
+        .step("check", MyTest::check)
+        .after("tear-down", MyTest::tearDown);
+
+private static void setUp(final Context context) throws Exception {
+    final var client = Client.start(context.require(ENVIRONMENT));
+    context.put(CLIENT, client);
+}
 ```
 
-`.shuffle()` generates a seed from `ThreadLocalRandom` at build time. For reproducible ordering — essential when investigating flaky order-dependent failures — use `.shuffle(long seed)`:
+A `Binder` is a reusable contributor of bound values:
 
 ```java
-import static org.paramixel.api.action.Sequential.sequential;
-import static org.paramixel.api.action.Step.step;
+public final class EnvironmentFixture implements Binder {
+    public static final Key<EnvironmentFixture> ENVIRONMENT =
+            Key.of("environment", EnvironmentFixture.class);
 
-var seq = sequential("checkout")
-        .shuffle(42L)
-        .child(step("add to cart", ctx -> addToCart()))
-        .child(step("checkout", ctx -> checkout()))
-        .child(step("verify", ctx -> verify()))
-        .build();
+    @Override
+    public void bindTo(final Bindings bindings) {
+        bindings.bind(ENVIRONMENT, this);
+    }
+}
+
+// factory: .bind(environment)
 ```
 
-The stored seed is accessible via `Sequential.seed()` and `Parallel.seed()`. When `.shuffle()` is not called, `isShuffled()` returns `false` and children execute in insertion order.
+`bind(Binder)` invokes `bindTo` immediately, inside the call, and an exception the binder throws propagates unchanged.
+Bind only values that already exist when the plan is built.
 
-See [Action](action) for the `Action` sealed interface and its subtypes.
+## Builder rules
+
+1. **Null checks.** Every argument must be non-null (`NullPointerException` naming the parameter).
+2. **Names.** Task, step, before, and after names must be nonblank and at most 512 characters. Sibling step names do
+   not need to be unique.
+3. **Snapshots.** `step`, `before`, and `after` call `toTask()` immediately and store the resulting immutable `Task`.
+   Changing a builder after passing it has no effect on the parent. Passing the same builder twice is allowed and
+   yields two equal snapshots.
+4. **Once-only.** `before`, `after`, `onlyIf`, `tags`, `shuffle`, `timeout`, `retry`, `repeat`, `isolated`,
+   `independent`, `pool`, and `parallelism` may each be called at most once per builder. A second call throws
+   `IllegalStateException` naming the method and the task.
+5. **Ordering.** `bind`, `before`, and every setting except `after` must be called before the first `step(...)`. A call
+   after a step throws `IllegalStateException`, for example
+   `Task 'suite': timeout(...) must be called before the first step(...)`. `after(...)` may be called at any time.
+6. **Bind duplicates.** Binding the same key twice on one node throws `IllegalArgumentException`, whether through
+   `bind(key, value)` or a `Binder`. Two keys with the same name and different types are also a duplicate; names must
+   be unique per node.
+7. **Binder timing.** `bind(Binder)` calls `binder.bindTo(...)` immediately. Exceptions propagate unchanged.
+8. **Parallel capacity.** `pool(...)` and `parallelism(...)` are mutually exclusive, and `parallelism` must be at
+   least one.
+9. **retry + repeat.** A task may not carry both `retry` and `repeat`; the compiler rejects it with
+   `RETRY_AND_REPEAT`.
+10. **Repeated builds.** `build()` may be called more than once and returns equal immutable snapshots. It performs no
+    user work.
+
+## Compile-time guidance
+
+- `.independent()` exists only on `SequentialBuilder`; `dependent()` does not exist, because dependent is the default.
+- `Parallel.builder(name).pool(Pool.named("x"))` or `.parallelism(n)` selects capacity; the old two-argument builder
+  form does not compile.
+- There is no `body(...)`, `mode()`, `shuffle(long)`, or anchor class argument.
+- Hook identifiers are gone: every hook is a typed method reference or lambda, so an unknown hook or missing anchor is
+  a compile error rather than a compile-time plan diagnostic.
+
+## Next
+
+- [Named builders](../api/named-builders) — `Sequential` and `Parallel` views.
+- [Result](../api/result) — what a run produces.

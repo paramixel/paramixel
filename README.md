@@ -1,223 +1,164 @@
-[![Build Status](https://github.com/paramixel/paramixel/actions/workflows/build.yaml/badge.svg)](https://github.com/paramixel/paramixel/actions)
-[![Java Version](https://img.shields.io/badge/Java-17%2B-007396?logo=openjdk&logoColor=white)](https://openjdk.org/projects/jdk/17/)
-[![Maven Central](https://img.shields.io/maven-central/v/org.paramixel/core)](https://central.sonatype.com/search?namespace=org.paramixel)
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-
 # Paramixel
 
-Paramixel turns complex Java tests into readable, composable execution trees.
+**Structured test orchestration for Java integration, compatibility, and lifecycle-heavy testing.**
 
-It is a Java 17+ test orchestration framework for integration tests, compatibility scenarios, lifecycle-heavy workflows, and test plans that are awkward to express as flat annotation-driven test methods.
-
-## Why Paramixel?
-
-Most Java testing frameworks are method-based. That is a great fit for ordinary unit tests.
-
-Some tests, however, are naturally structured:
-
-- setup must wrap a group of related checks
-- teardown must run even when setup or body steps fail
-- some branches must run sequentially
-- some branches may run in parallel
-- scenarios are generated from plain Java code
-- the final result should show the same structure that was executed
-
-Paramixel models those tests as executable action trees. The tree you build is the tree Paramixel runs, and the result tree mirrors that same structure.
-
-**Key benefits:**
-
-- **Composable execution trees built with plain Java** — setup/teardown, sequential children, and parallel branches compose to arbitrary depth, making execution structure explicit
-- **Dynamic test definition** — build test plans with Java loops, conditionals, and generated data while using annotations only where they add value
-- **Explicit teardown** — configured `after` actions run even when setup or body actions fail or skip; `CleanUp.runAndThrow()` can aggregate teardown failures with suppressed exceptions
-- **Parallel execution at any depth** — embed parallel children anywhere in the tree with per-node parallelism control
-- **Fail-fast or run-all semantics** — choose per-node whether children stop on first failure or run all regardless
-- **Write custom actions** — implement your own execution semantics; custom actions compose alongside built-in primitives with zero framework changes
-- **Single factory method produces the entire test plan** — one static method returns the full action tree; no per-method reflection at test time
-- **Optional managed instances** — use `Instance` actions when tests need fixture objects; otherwise actions run without test-class instantiation
-- **Inspectable results** — walk the result tree for aggregated or granular reporting at any level
-
-## When to use Paramixel
-
-Use Paramixel when the structure of the test matters as much as the assertions.
-
-Good fits include:
-
-- integration test workflows
-- compatibility testing across versions, configurations, or environments
-- dynamically generated test plans
-- lifecycle-heavy tests with nested setup and teardown
-- tests that mix sequential and parallel execution
-- test suites where the result should be inspectable as a tree
-
-Paramixel is probably unnecessary when:
-
-- the test is a simple unit test
-- one test method clearly expresses the behavior
-- JUnit parameterized tests are sufficient
-- no explicit lifecycle or execution structure is needed
-
-## How Paramixel complements JUnit
-
-JUnit is excellent for ordinary method-based tests. Paramixel can run alongside JUnit in the same project and build, and is designed for cases where a test is better represented as a tree: global setup/teardown, nested sequential and parallel branches, per-branch lifecycle, generated environments, retries, timeouts, isolation, and reports that mirror the structure being executed.
-
-| Need | JUnit-style method tests | Paramixel |
-| --- | --- | --- |
-| Simple unit test | Excellent fit | Usually unnecessary |
-| Annotation-driven discovery | Excellent fit | Optional factory discovery |
-| Complex workflow | Possible, but can become awkward | Natural fit |
-| Nested setup/teardown | Usually indirect | Explicit in the tree |
-| Dynamic test generation | Supported, but framework-shaped | Plain Java code |
-| Sequential + parallel sections | Usually externalized | Built into the action tree |
-| Result mirrors execution structure | Limited | Core model |
-
-A Kafka compatibility test is a good example. A single Paramixel factory can build a matrix of Kafka versions, run version-specific environments in parallel, wrap each environment with its own setup and teardown, run nested producer/consumer checks inside each environment, and wrap the whole run with global hooks. JUnit can approximate parts of this with extensions or custom engines, but Paramixel exposes the execution tree directly as the core model.
-
-## Documentation
-
-For the full documentation, visit: **https://www.paramixel.org**
-
-## Quick Start
-
-This quick start creates a small Paramixel execution tree with setup, two test steps, and teardown.
-
-The important idea is that the Java code builds the same structure that Paramixel executes and reports.
-
-### Add Dependency
-
-```xml
-<properties>
-    <paramixel.version>6.1.0</paramixel.version>
-</properties>
-
-<dependency>
-    <groupId>org.paramixel</groupId>
-    <artifactId>core</artifactId>
-    <version>${paramixel.version}</version>
-</dependency>
-```
-
-See [Maven Central](https://central.sonatype.com/search?namespace=org.paramixel) for the latest published version.
-
-### Configure the Maven Plugin
-
-```xml
-<build>
-    <plugins>
-        <plugin>
-            <groupId>org.paramixel</groupId>
-            <artifactId>maven-plugin</artifactId>
-            <version>${paramixel.version}</version>
-            <executions>
-                <execution>
-                    <phase>test</phase>
-                    <goals>
-                        <goal>test</goal>
-                    </goals>
-                </execution>
-            </executions>
-        </plugin>
-    </plugins>
-</build>
-```
-
-### Write Your First Test
+Paramixel's primary unit is an immutable **task definition**. Tasks form an ordered containment tree of `Sequential` and
+`Parallel` nodes with named hooks, typed bindings, lifecycle slots, conditions, repetition, retries, and timeouts. The
+compiler validates the tree; the scheduler executes occurrences with bounded concurrency and deterministic admission
+priorities; the run produces one immutable `Result`.
 
 ```java
-import org.paramixel.api.Paramixel;
-import org.paramixel.api.Runner;
-import org.paramixel.api.action.Action;
-import org.paramixel.api.action.Scope;
-import org.paramixel.api.action.Sequential;
-import org.paramixel.api.action.Step;
+public final class ScenarioTest {
 
-public final class MyTest {
+    private static final Key<Environment> ENVIRONMENT = Key.of("environment", Environment.class);
+    private static final Key<Scenario> FIXTURE = Key.of("fixture", Scenario.class);
 
-    public static void main(String[] args) {
-        Runner.defaultRunner().runAndExit(factory());
+    public static void main(final String[] args) {
+        System.exit(Runner.builder().build().run(factory()).exitCode());
     }
 
-    @Paramixel.Factory
-    public static Action factory() {
-        return Scope.scope(MyTest.class.getName())
-                .before(Step.of("setUp()", ctx -> { /* setup */ }))
-                .body(Sequential.sequential("tests")
-                        .child(Step.of("test1()", ctx -> { /* test something */ }))
-                        .child(Step.of("test2()", ctx -> { /* test something else */ }))
-                        .build())
-                .after(Step.of("tearDown()", ctx -> { /* teardown */ }))
-                .build();
+    @Paramixel.TaskFactory
+    public static Task factory() {
+        final var root = Parallel.builder("Environments").pool(Pool.named("environments"));
+        for (final var environment : environments) {
+            root.step(Sequential.builder(environment.name())
+                    .bind(ENVIRONMENT, environment)
+                    .before("start", ScenarioTest::start)
+                    .step(Sequential.builder("checks")
+                            .step("health", ScenarioTest::health)
+                            .step("metrics", ScenarioTest::metrics))
+                    .after("stop", ScenarioTest::stop));
+        }
+        return root.build();
+    }
+
+    private static void start(final Context context) {
+        final var fixture = new Scenario(context.require(ENVIRONMENT));
+        context.put(FIXTURE, fixture);
+        fixture.start();
     }
 }
 ```
 
-This creates the following execution tree:
+Every node is authored as `bind* / settings / before → step* → after`. `bind` declares typed data that already exists
+when the plan is built, `before` and `after` each hold one task (a hook becomes a leaf task, a builder becomes a
+subtree), and `step` adds leaf hooks or child tasks. Settings and `before` precede the first `step`; `after` may be
+declared at any time. Hooks are ordinary methods referenced as method references or lambdas: no identifiers, no
+reflection, no anchor class.
 
-```text
-MyTest
-├── before: setUp()
-├── body: tests
-│   ├── test1()
-│   └── test2()
-└── after: tearDown()
-```
+## Requirements
 
-Paramixel executes the tree and returns a result tree with the same shape.
+- Java 17 or newer
+- Maven 3.9+ (the build enforces it)
 
-> **Note:** Keep factory methods public and static for discovery. Use small private helper methods when that makes each action easy to find from the IDE outline or structure view.
+## Modules
 
-### Other Examples
+| Module | Purpose |
+| --- | --- |
+| `core` | The library: definitions, compiler, scheduler, discovery, reporting |
+| `maven-plugin` | Maven `test`-phase integration; goal prefix `paramixel` |
+| `examples` | Example and Altcontainers-based integration tests |
+| `benchmarks` | JMH benchmarks for compilation and scheduling |
 
-See the [examples/](examples/src/main/java/examples/) module for more examples, including [Testcontainers](https://github.com/testcontainers/testcontainers-java), lifecycle, parallel execution, argument testing, store operations, and tag-based selection.
+## The model
 
-### Run with Maven
+One sealed definition type, `Task`, implemented by `Sequential` and `Parallel`:
+
+- **`Sequential.builder(name)` / `Parallel.builder(name)`** are the authoring entry points. `Sequential` is dependent
+  by default, stopping after the first non-passing child; `.independent()` attempts every eligible child. `Parallel`
+  describes concurrency and has no continuation policy.
+- **Hooks are typed method references.** `step("name", MyTest::method)`, `before("name", MyTest::method)`, and
+  `after("name", MyTest::method)` create leaf tasks from `Hook` (`void run(Context) throws Throwable`); `onlyIf` takes a
+  `Condition` (`boolean test(Context)`), and `RepeatPolicy.Builder.until` takes a `RepeatCondition`
+  (`boolean test(Context, Status)`). Lambdas work the same way.
+- **Context state is typed.** Constant `Key<T>` objects name values; `bind(key, value)` or `bind(binder)` declares data
+  that already exists when the plan is built (a plan parameter in report files), while `put`/`require`/`find`/`remove`
+  manage runtime state created while the test runs (a started container, a client, a temporary directory). `put` or
+  `remove` on a key name bound by `bind` throws `ContextException`; the framework never closes a stored value and never
+  probes for `AutoCloseable` — release is authored in `after`, with `find` for partial state.
+- **`before` and `after` are single task slots.** Several setup or cleanup phases compose into one subtree, for example
+  `.after(Sequential.builder("cleanup").independent().step("stop-app", MyTest::stopApp).step("stop-db", MyTest::stopDb))`.
+  A `Sequential` cleanup subtree is dependent by default, so a failing cleanup step skips the later ones;
+  `independent()` is how a cleanup that must always finish declares itself.
+- **Settings are declarations on any task:** `retry(RetryPolicy)`, `repeat(RepeatPolicy)`, `timeout(Duration)`,
+  `isolated(lockName)`, `tags(String...)`, `shuffle()`, and `onlyIf(Condition)`. A task may carry `retry` or `repeat`,
+  not both. All of them are validated before any task callback runs.
+- **Pools are explicit or anonymous.** `Parallel.builder(name).pool(Pool.named("..."))` shares a named run-wide budget;
+  `.parallelism(n)` sizes an anonymous pool unique to that node; a `Parallel` with neither uses an anonymous pool sized
+  by `paramixel.parallelism`.
+
+Discovery invokes providers to obtain task definitions. Paramixel validates the resulting plan before running any task
+hook or runtime condition.
+
+## Pools, workers, and cancellation
+
+A `Pool` is a logical concurrency budget, never a thread pool. Capacity comes from `Runner.Builder.pool(Pool, int)`,
+then `paramixel.parallelism.<name>`, then `paramixel.parallelism`; anonymous pools use `parallelism(n)` or
+`paramixel.parallelism`.
+
+- Each direct child of a parallel task holds one permit from admission through its `before`, children, and `after`.
+- Waiting for a permit or a lock never occupies a worker thread.
+- Nested use of the same named pool on one ancestry path, invalid capacities, and provable acquisition-order cycles are
+  rejected before execution.
+- A timeout is cooperative: the running callback is interrupted, no new work is admitted in that subtree, and finalizers
+  run only after quiescence. A callback that ignores interruption produces an explicitly **non-quiescent** result with
+  withheld cleanup — Java cannot forcibly stop arbitrary code, and Paramixel does not claim otherwise.
+
+## Outcomes and exit codes
+
+`Outcome` values are `PASSED`, `SKIPPED`, `ABORTED` (assumption), `CANCELED`, and `FAILED`. Aggregation is
+`FAILED > CANCELED > ABORTED > SKIPPED > PASSED`, so a partially executed group stays visible instead of looking like a
+pass. `Result.status()` is the semantic `Status` over `Outcome`; `Result.exitCode()` applies `paramixel.failureOnSkip`,
+`paramixel.failureOnAbort`, and `paramixel.failIfNoTests` (all defaulting to fail).
+
+## Discovery
+
+`@Paramixel.TaskFactory` methods must be `public static`, take no parameters or exactly one `Configuration`, and return
+a `TaskSource` (a `Task` or any builder). A factory returning `null` is an explicit skip reported as a warning. A class
+declares at most one factory. The `Configuration` parameter is the run's effective configuration, so configuration can
+decide the *shape* of the definition — which environments to author, which branches to include — rather than only what
+its tasks do at execution time.
+
+`@Paramixel.BeforeRun` / `@Paramixel.AfterRun` wrap the discovered run and accept the same zero-or-one `Configuration`
+parameter; `@Paramixel.Disabled` excludes a factory or run hook, `@Paramixel.Tag` values select and are inherited by the
+root task's tags (after builder `.tags(...)`, skipping duplicates), and `@Paramixel.Priority` orders.
+
+`Runner.run(TaskSource)` executes exactly the definition you supply (a built `Task` or a builder): no classpath scan
+and no run hooks. `Runner.run(Selector)` and `Runner.run()` discover. `Launcher` owns `System.exit`.
+
+## Configuration
+
+JVM system properties override the classpath `paramixel.properties`, and built-in defaults fill in unset keys; a runner
+may override pool capacities explicitly with `Runner.Builder.pool`. The main keys:
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `paramixel.parallelism` | default admission budget for discovered roots, anonymous pools, and named pools without a configured capacity | processors |
+| `paramixel.parallelism.<pool>` | capacity of a named pool | `paramixel.parallelism` |
+| `paramixel.workers` | execution worker threads | processors |
+| `paramixel.shutdown.graceMillis` | bounded wait before reporting non-quiescence | `10000` |
+| `paramixel.failureOnSkip` / `paramixel.failureOnAbort` | exit-code mapping | `true` / `true` |
+| `paramixel.failIfNoTests` | fail when discovery finds nothing | `true` |
+| `paramixel.failFast` | in a discovery run, stop admitting further factories after one fails (skips and aborts do not count) | `false` |
+| `paramixel.report.file` | report file; format follows the extension | none |
+
+An unknown `paramixel.*` key is reported as a `UNKNOWN_CONFIGURATION_KEY` diagnostic rather than silently ignored.
+The four boolean runner flags above accept `true` and `false`, ignoring case and surrounding whitespace. A malformed
+effective value fails configuration validation. Every key, including the listener and console settings, is listed in
+[website/docs/configuration/properties.md](website/docs/configuration/properties.md).
+
+## Build and test
 
 ```bash
-# Run all tests
-./mvnw test
-
-# Skip Paramixel tests
-./mvnw test -Dparamixel.skipTests
+./mvnw spotless:apply          # format before any validation
+./mvnw clean verify            # full validation: tests, Javadoc, Spotless, PMD
+./mvnw test -Dparamixel.skipTests   # JUnit tests only; skip Paramixel definition execution
+./mvnw test -pl examples       # example integration tests (requires Docker)
 ```
 
-### Run from the Console
-
-Most test classes have a `main` method and can be run directly from an IDE or console.
-
-You can create a `__ParamixelRunner__` in a package to run all tests in that package and its subpackages from a single entry point. See [__ParamixelRunner__.java](examples/src/main/java/examples/__ParamixelRunner__.java) for an example.
-
-## Build from Source
-
-### Prerequisites
-
-- **Java 17+**
-- **Maven 3.9+**
-
-### Build
-
-```bash
-git clone https://github.com/paramixel/paramixel.git
-cd paramixel
-./mvnw clean install
-```
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites, the documentation build, and the contribution workflow, and
+[RELEASING.md](RELEASING.md) for releases. The user documentation is published at <https://www.paramixel.org>.
 
 ## License
 
-This project is licensed under the Apache License 2.0. See [LICENSE](LICENSE) for details.
-
-# Support
-
-![YourKit logo](https://www.yourkit.com/images/yklogo.png)
-
-[YourKit](https://www.yourkit.com/) supports open source projects with innovative and intelligent tools for monitoring and profiling Java and .NET applications.
-
-YourKit is the creator of <a href="https://www.yourkit.com/java/profiler/">YourKit Java Profiler</a>,
-<a href="https://www.yourkit.com/dotnet-profiler/">YourKit .NET Profiler</a>,
-and <a href="https://www.yourkit.com/youmonitor/">YourKit YouMonitor</a>.
-
----
-
-Copyright (c) 2026-present Douglas Hoard
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICES](NOTICES).
